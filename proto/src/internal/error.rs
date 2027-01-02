@@ -150,6 +150,11 @@ pub enum OperationError {
     ReplReplayFailure,
     ReplEntryNotChanged,
     ReplInvalidRUVState,
+    /// Kubidm: the supplier has missed changes of another server for too long.
+    ReplSupplierOutdated,
+    /// Kubidm: the supplier no longer has all changes that this server misses. One of the two was
+    /// away for too long, and this error doesn't say which.
+    ReplChangesMissed,
     ReplDomainLevelUnsatisfiable,
     ReplDomainUuidMismatch,
     ReplServerUuidSplitDataState,
@@ -519,6 +524,8 @@ impl OperationError {
             Self::ReplReplayFailure => None,
             Self::ReplEntryNotChanged => None,
             Self::ReplInvalidRUVState => None,
+            Self::ReplSupplierOutdated => Some("The replication supplier has missed changes of another server for too long.".into()),
+            Self::ReplChangesMissed => Some("The replication supplier no longer has all changes that this server misses.".into()),
             Self::ReplDomainLevelUnsatisfiable => None,
             Self::ReplDomainUuidMismatch => None,
             Self::ReplServerUuidSplitDataState => None,

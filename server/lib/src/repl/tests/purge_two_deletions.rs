@@ -433,7 +433,7 @@ async fn cut_off_server(a: &QueryServer, b: &QueryServer, on_c: OnC) {
         let result = world.pull(from, to).await;
         assert_eq!(
             result,
-            Pull::Failed(OperationError::ReplInvalidRUVState),
+            Pull::Failed(OperationError::ReplChangesMissed),
             "{}",
             world.report()
         );

@@ -1145,9 +1145,13 @@ So `trim_up_to` keeps the last change ID of a server whose range it drops, in th
 
 - `incremental_validate_expired` runs before a pull changes anything. If a range from zero belongs to a server in
   `expired`, and the oldest change of that range is newer than the last one we knew, the pull fails with
-  `ReplInvalidRUVState`. If the supplier still has the change that we knew last, nothing is missing.
+  `ReplChangesMissed`. If the supplier still has the change that we knew last, nothing is missing.
 - The result is an error, not "refresh required". The ranges don't tell which of the two servers was away, and
   `automatic_refresh` could replace the right content with the old one. An operator has to choose.
+- `ReplChangesMissed` and `ReplSupplierOutdated` (below) are errors of their own, because this server stays in service.
+  Otherwise a healthy server with one supplier would answer 503 after 5 minutes, because the other one is out of date.
+  `notify_replication_not_applied` in `server/lib/src/status.rs` counts the supplier as `rejected`, and the server is
+  `degraded` and ready. Every other error, `ReplInvalidRUVState` included, is still a failure to apply changes.
 - The ID has no entries, and it is not a range. It is never supplied by a pull, and not part of any comparison between
   two servers. A server that is accepted again leaves `expired`.
 - A refresh does send it, as a range with one ID (`expired_ruv_range`). The content of the supplier can miss the
@@ -1161,7 +1165,68 @@ So `trim_up_to` keeps the last change ID of a server whose range it drops, in th
 - An older version reads the row, or the range in a refresh, as a normal range that is too old, and trims it with its
   first purge. Until then a supplier can tell that server to refresh.
 
-What it does not cover:
+#### A supplier that was cut off
+
+The rule above accepts a range from zero if the supplier still has the change that we knew last. But the supplier itself
+can be outdated. Example, with A as the consumer:
+
+1. C created an entry. Its last news from A is from day 0. A makes the tombstone of the entry shortly after that.
+2. On day 0.5 A pulls from C for the last time. C doesn't pull from A. Both still get the changes of B.
+3. C changes the entry. Its purge on day 7 drops the range of A.
+4. On day 7.5 the purge of A drops the range of C, and deletes the tombstone.
+5. A pulls from C. B is the overlap. The range of C comes from zero, and it still has its change of day 0.5, so nothing
+   of C is missing. The entry arrives complete, and would be live on A again.
+
+This works until the next purge of C, at most 10 minutes later. Nothing in the ranges shows it, because a supplier
+leaves out servers that it doesn't know. But `known` does. So `incremental_validate_expired` also refuses the pull with
+`ReplSupplierOutdated` if all of this is true:
+
+- A range comes from zero, and its server is in `expired`.
+- That range has a change that is newer than the last one that we knew.
+- The supplier sends `known`. For one of our own ranges, ourselves included, it has no change, or only changes before
+  the start of our range.
+- Our next purge keeps that range of ours.
+
+If `known` reaches the start of all our ranges, the supplier has missed nothing that we have trimmed. Everything else is
+still in our RUV, and wins when it is merged.
+
+Like above, this is an error, so it can't start an automatic refresh. After the next purge of the supplier, its oldest
+change is newer than the last one that we knew, and the first rule refuses it with `ReplChangesMissed`.
+
+These cases are healthy, and must go on without an error:
+
+- The first changes of a new server, or of a server that was refreshed. Both have a new server UUID, which is not in
+  `expired`.
+- A server joins through D while D can't pull from A. Neither of them knows A, but A must get their changes before D is
+  refreshed. That is why the check is not on the supplier.
+- A removed server that one side has trimmed and the other one has not. Nothing in its range is new. Without that
+  condition, a server that only pulls would refuse its supplier for up to 10 minutes each time a server is removed,
+  because its supplier never knows it.
+- A server that is back just within 7 days, and knows a recent change of the others.
+- A domain in which nobody writes. Each purge makes a change ID.
+
+What this check does not cover:
+
+- An older consumer stays unprotected until it is upgraded. And a supplier that doesn't send `known` is accepted as
+  before: upstream's servers, and Kubidm before 1.13.0-rc.5.
+- The server that deleted the entry is gone for good, and we have trimmed it too. Then it is in none of our ranges.
+- The entry was created on a fourth server, and the last change of that server is one that we knew. If the range of the
+  supplier is still one of ours, nothing new comes from zero, so nothing is compared. This looks the same as a server
+  that was removed, see above. The deleted entry comes back.
+- The refusal can end although the supplier was not repaired. D has not trimmed C yet, takes the changes of C, and
+  passes the range of C on to A. Then A accepts C again. The deleted entry does not come back on A: D doesn't send it,
+  and C only sends later changes of it, which A refuses because the entry is missing. But it stays live on C until C is
+  refreshed.
+- A false refusal: a server comes back just within 7 days, and another one has joined or was refreshed since it was cut
+  off. The one that is back does not know the new one yet. This ends once it has pulled. If its purge comes first, the
+  rule above refuses it, and it must be refreshed.
+- Another false refusal: the supplier never gets our changes, or those of another server that we know. Examples are a
+  server that only pulls, and two replicas that pull from each other and from a primary that pulls from neither. If a
+  third server comes back just within 7 days, the supplier takes its changes, and these servers refuse them. This
+  doesn't end by itself: each of them must be refreshed from the supplier, which loses the changes that were made only
+  on them.
+
+#### What the trimmed ranges do not cover
 
 - Only servers that were trimmed by a version with this rule are remembered. A server that is refreshed from an older
   version does not get the IDs.
@@ -1220,10 +1285,9 @@ server can miss the deletion without being refused:
 - The server that made T1 is gone for good. Example: D pulls from B before B knows T1, and has a live copy. B pulls T1,
   then A stops for ever, and D is cut off. About 7 days later B has dropped the range of A, but still overlaps with D.
   So D gets the changes of B, and keeps its live copy.
-- A server was cut off but kept running, it has recent changes of the others, and it has written something since its
-  last change of the server that made T1 got too old. Until its next purge, at most 10 minutes later, it leaves that
-  range out when others pull from it. They refuse changes of an entry that they have deleted, but a deleted entry that
-  was created on that server can come back.
+- A server was cut off but kept running, and others pull from it just after they have trimmed its range. They refuse it
+  if it says what it knows, see [A supplier that was cut off](#a-supplier-that-was-cut-off). An older consumer, or one
+  that pulls from an older supplier, does not.
 
 The tests are in `server/lib/src/repl/tests/purge_two_deletions.rs`.
 

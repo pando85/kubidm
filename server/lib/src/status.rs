@@ -10,6 +10,7 @@
 //! at the time it is read, so that a peer becomes stale even when no further replication
 //! event arrives.
 
+use kubidm_proto::internal::OperationError;
 use kubidm_proto::v1::ReplicationPartnerState;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -128,6 +129,10 @@ pub struct PeerInfo {
     /// `ReplicationStateTracker::notify_replication_refused`.
     #[serde(default)]
     pub refusing: bool,
+    /// Kubidm: whether the peer is stale because this node refuses its changes, as one of the two
+    /// missed changes for too long, see `ReplicationStateTracker::notify_replication_not_applied`.
+    #[serde(default)]
+    pub rejected: bool,
 }
 
 /// Kubidm: a replication peer without its address.
@@ -159,6 +164,10 @@ pub struct PeerSummary {
     /// of them do, this node is probably out of date.
     #[serde(default)]
     pub refusing: usize,
+    /// Kubidm: peers whose changes this node refuses, because one of the two missed changes for too
+    /// long. They are also counted as stale. Either side can be out of date.
+    #[serde(default)]
+    pub rejected: usize,
 }
 
 impl PeerSummary {
@@ -169,6 +178,7 @@ impl PeerSummary {
             stale: peers.iter().filter(|p| p.stale).count(),
             foreign: peers.iter().filter(|p| p.foreign_domain).count(),
             refusing: peers.iter().filter(|p| p.refusing).count(),
+            rejected: peers.iter().filter(|p| p.rejected).count(),
         }
     }
 }
@@ -288,6 +298,10 @@ struct PeerRecord {
     /// When the peer last was unwilling to supply its changes, unless it did later, see
     /// `ReplicationStateTracker::notify_replication_refused`.
     last_refusal: Option<u64>,
+    /// When this node last refused the changes of the peer because one of the two is out of date,
+    /// unless something else happened later, see
+    /// `ReplicationStateTracker::notify_replication_not_applied`.
+    last_rejected: Option<u64>,
     /// When the current run of failures to apply the changes of the peer started.
     apply_failing_since: Option<u64>,
     /// The most recent failure to apply the changes of the peer.
@@ -367,6 +381,21 @@ impl ReplicationTracking {
             && self.peer_stale(peer, now)
     }
 
+    /// Kubidm: whether this node refused the last changes of the peer, as one of the two is out of
+    /// date.
+    fn is_rejected(&self, peer: &PeerRecord, now: u64) -> bool {
+        self.is_recent(peer.last_rejected, now)
+    }
+
+    /// Kubidm: whether the peer is stale because this node refuses its changes. Like for
+    /// [`Self::is_stale_refusing`], a later answer replaces this.
+    fn is_stale_rejected(&self, peer: &PeerRecord, now: u64) -> bool {
+        self.is_rejected(peer, now)
+            && !peer.refresh_required
+            && !peer.foreign_domain
+            && self.peer_stale(peer, now)
+    }
+
     /// Kubidm: whether every supplier peer refuses. A peer that only can't be reached does
     /// not, and a node without supplier peers is never refused.
     fn all_refusing(&self, now: u64) -> bool {
@@ -416,6 +445,7 @@ impl ReplicationTracking {
                 stale: self.peer_stale(peer, now),
                 foreign_domain: peer.foreign_domain,
                 refusing: self.is_stale_refusing(peer, now),
+                rejected: self.is_stale_rejected(peer, now),
             })
             .collect()
     }
@@ -432,7 +462,7 @@ impl ReplicationTracking {
             ReplicationPartnerState::InSync
         } else if peer.last_success.is_none() && self.is_recent(Some(self.started_at), now) {
             ReplicationPartnerState::Waiting
-        } else if peer.connected && self.apply_failing(peer, now) {
+        } else if peer.connected && (self.apply_failing(peer, now) || self.is_rejected(peer, now)) {
             ReplicationPartnerState::NotApplied
         } else if peer.connected {
             ReplicationPartnerState::Failing
@@ -454,6 +484,25 @@ impl ReplicationTracking {
             }
             peer.last_apply_failure = Some(now);
             peer.last_refusal = None;
+            peer.last_rejected = None;
+        }
+    }
+
+    /// Kubidm: the peer sent changes, and this node once knew older ones of the same servers. So both
+    /// are in the same domain, and this node holds its content, like in
+    /// `ReplicationStateTracker::notify_replication_refused`.
+    fn record_rejected(&mut self, peer_url: &str, now: u64) {
+        self.synced = true;
+        self.sync_evidence = true;
+        self.last_failure = Some(now);
+        if let Some(peer) = self.peers.get_mut(peer_url) {
+            peer.connected = true;
+            peer.last_rejected = Some(now);
+            peer.last_refusal = None;
+            peer.apply_failing_since = None;
+            peer.last_apply_failure = None;
+            peer.refresh_required = false;
+            peer.foreign_domain = false;
         }
     }
 
@@ -465,6 +514,7 @@ impl ReplicationTracking {
             peer.connected = true;
             peer.last_success = Some(now);
             peer.last_refusal = None;
+            peer.last_rejected = None;
             peer.apply_failing_since = None;
             peer.last_apply_failure = None;
             peer.refresh_required = false;
@@ -481,13 +531,15 @@ impl ReplicationTracking {
 
     /// Whether this node shares its domain with a supplier other than `peer_url`: it holds the
     /// domain's content, and another supplier synced within the stale window, or was unwilling
-    /// to supply its changes. That is only answered to a node of the same domain.
+    /// to supply its changes, or this node refused them. That only happens in the same domain.
     fn synced_with_other_peer(&self, peer_url: &str, now: u64) -> bool {
         self.synced
             && self.peers.iter().any(|(url, peer)| {
                 url != peer_url
                     && !peer.foreign_domain
-                    && (self.is_recent(peer.last_success, now) || self.is_refusing(peer, now))
+                    && (self.is_recent(peer.last_success, now)
+                        || self.is_refusing(peer, now)
+                        || self.is_rejected(peer, now))
             })
     }
 }
@@ -655,6 +707,26 @@ impl ReplicationStateTracker {
         self.with_replication(|tracking| tracking.record_apply_failure(peer_url, now));
     }
 
+    /// Kubidm: this node did not apply the changes of a supplier peer, because of `err`.
+    ///
+    /// Most errors are failures of this node, see [`Self::notify_replication_apply_failure`]. But
+    /// with these two it refused them, because one of the two nodes missed changes for too long.
+    /// Like in [`Self::notify_replication_refused`], that is no reason to take this node out of
+    /// service, also if it has no other peer: the peer goes stale, and the node is `degraded`.
+    /// An operator has to find out which of the two to refresh. This never asks for it.
+    pub fn notify_replication_not_applied(&self, peer_url: &str, err: &OperationError, now: u64) {
+        self.with_replication(|tracking| {
+            if matches!(
+                err,
+                OperationError::ReplSupplierOutdated | OperationError::ReplChangesMissed
+            ) {
+                tracking.record_rejected(peer_url, now);
+            } else {
+                tracking.record_apply_failure(peer_url, now);
+            }
+        });
+    }
+
     /// An incremental sync with a supplier peer succeeded: this node has all the changes that
     /// the peer had just before `now`.
     pub fn notify_replication_incremental_success(&self, peer_url: &str, now: u64) {
@@ -681,6 +753,7 @@ impl ReplicationStateTracker {
             if let Some(peer) = tracking.peers.get_mut(peer_url) {
                 peer.connected = true;
                 peer.last_refusal = Some(now);
+                peer.last_rejected = None;
                 peer.apply_failing_since = None;
                 peer.last_apply_failure = None;
                 peer.refresh_required = false;
@@ -928,6 +1001,8 @@ impl ReplicationStateTracker {
         let foreign = peers.map(|peers| peers.foreign).unwrap_or_default();
         // Nor do those that are unwilling to supply their changes.
         let refusing = peers.map(|peers| peers.refusing).unwrap_or_default();
+        // Kubidm: nor do those whose changes this node refuses.
+        let rejected = peers.map(|peers| peers.rejected).unwrap_or_default();
         let total = peers.map(|peers| peers.total).unwrap_or_default();
         let message = match serving_ready {
             ServingReadiness::Ready if foreign > 0 => {
@@ -946,6 +1021,10 @@ impl ReplicationStateTracker {
             ServingReadiness::Ready if refusing > 0 => format!(
                 "Degraded: {refusing} peer(s) refuse to send their changes; operator action \
                  required"
+            ),
+            ServingReadiness::Ready if rejected > 0 => format!(
+                "Degraded: this server refuses the changes of {rejected} peer(s), because one side \
+                 is out of date; operator action required, find out which one before a refresh"
             ),
             ServingReadiness::Ready => "Ready to serve traffic".to_string(),
             ServingReadiness::NotReady => {
@@ -1353,6 +1432,7 @@ mod tests {
                 stale: 1,
                 foreign: 0,
                 refusing: 0,
+                rejected: 0,
             })
         );
         assert_eq!(tracker.get_last_replication_failure(), Some(now));
@@ -1540,6 +1620,7 @@ mod tests {
                 stale: 0,
                 foreign: 0,
                 refusing: 0,
+                rejected: 0,
             })
         );
 
@@ -1660,6 +1741,7 @@ mod tests {
                 stale: 1,
                 foreign: 1,
                 refusing: 0,
+                rejected: 0,
             })
         );
 
@@ -1757,6 +1839,7 @@ mod tests {
                 stale: 1,
                 foreign: 1,
                 refusing: 0,
+                rejected: 0,
             })
         );
 
@@ -1863,6 +1946,7 @@ mod tests {
                 stale: 1,
                 foreign: 1,
                 refusing: 0,
+                rejected: 0,
             })
         );
         assert_eq!(
@@ -1894,6 +1978,7 @@ mod tests {
                 stale: 1,
                 foreign: 0,
                 refusing: 0,
+                rejected: 0,
             }
         );
     }
@@ -2323,6 +2408,144 @@ mod tests {
             tracker.get_partners(T0 + 2 + STALE).expect("partners")[0].state,
             ReplicationPartnerState::Behind
         );
+    }
+
+    /// This node refuses the changes of its only peer, because one of the two missed changes for too
+    /// long. The node stays in service, for as long as that lasts, and nobody is told to refresh it.
+    /// It doesn't matter whether it was started again meanwhile.
+    #[test]
+    fn test_a_rejected_peer_does_not_stop_the_service() {
+        for err in [
+            OperationError::ReplSupplierOutdated,
+            OperationError::ReplChangesMissed,
+        ] {
+            for had_success in [true, false] {
+                let tracker = replicated(&[PEER_1], true);
+                let rejected = |now| tracker.get_peers(now).expect("peers")[0].rejected;
+                if had_success {
+                    tracker.notify_replication_incremental_success(PEER_1, T0);
+                }
+                tracker.notify_replication_not_applied(PEER_1, &err, T0 + 10);
+                // This can end soon.
+                assert_eq!(
+                    tracker.get_replication_state(T0 + 10),
+                    ReplicationState::Healthy
+                );
+                assert!(!rejected(T0 + 10));
+
+                let end = T0 + 3 * FAILED;
+                for now in (T0 + 20..=end).step_by(10) {
+                    tracker.notify_replication_not_applied(PEER_1, &err, now);
+                    assert_eq!(
+                        tracker.compute_serving_readiness(now),
+                        ServingReadiness::Ready
+                    );
+                }
+                let status = tracker.build_readiness_status(end);
+                assert_eq!(status.replication_state, ReplicationState::Degraded);
+                assert_eq!(
+                    status.peers,
+                    Some(PeerSummary {
+                        total: 1,
+                        healthy: 0,
+                        stale: 1,
+                        foreign: 0,
+                        refusing: 0,
+                        rejected: 1,
+                    })
+                );
+                assert_eq!(
+                    status.message,
+                    "Degraded: this server refuses the changes of 1 peer(s), because one side is \
+                     out of date; operator action required, find out which one before a refresh"
+                );
+                assert_eq!(
+                    tracker.get_partners(end).expect("partners")[0].state,
+                    ReplicationPartnerState::NotApplied
+                );
+                // This is not about a peer that refuses.
+                assert_eq!(refusals(&tracker, end).2, None);
+
+                tracker.notify_replication_incremental_success(PEER_1, end + 1);
+                assert!(!rejected(end + 1));
+                assert_state(
+                    &tracker,
+                    end + 1,
+                    ReplicationState::Healthy,
+                    ServingReadiness::Ready,
+                );
+            }
+        }
+    }
+
+    /// The peer first asked for a refresh, and has trimmed more since. Now an operator has to choose.
+    #[test]
+    fn test_a_rejected_peer_no_longer_asks_for_a_refresh() {
+        let tracker = replicated(&[PEER_1], true);
+        tracker.notify_replication_refresh_required(PEER_1);
+        assert_state(
+            &tracker,
+            T0,
+            ReplicationState::RefreshRequired,
+            ServingReadiness::NotReady,
+        );
+        let later = T0 + STALE;
+        tracker.notify_replication_not_applied(PEER_1, &OperationError::ReplChangesMissed, later);
+        assert_state(
+            &tracker,
+            later,
+            ReplicationState::Degraded,
+            ServingReadiness::Ready,
+        );
+    }
+
+    /// Real failures to apply changes still stop the service, also after such a refusal.
+    #[test]
+    fn test_other_errors_still_fail_replication() {
+        for first in [
+            OperationError::ReplSupplierOutdated,
+            OperationError::ReplChangesMissed,
+        ] {
+            for then in [
+                OperationError::ReplInvalidRUVState,
+                OperationError::InvalidEntryState,
+            ] {
+                let tracker = replicated(&[PEER_1], true);
+                tracker.notify_replication_not_applied(PEER_1, &first, T0);
+                let end = T0 + 10 + FAILED;
+                for now in (T0 + 10..=end).step_by(10) {
+                    tracker.notify_replication_not_applied(PEER_1, &then, now);
+                }
+                assert_state(
+                    &tracker,
+                    end,
+                    ReplicationState::Failed,
+                    ServingReadiness::NotReady,
+                );
+                let peers = tracker.build_readiness_status(end).peers.expect("peers");
+                assert_eq!(peers.rejected, 0);
+            }
+        }
+    }
+
+    /// The server that created the domain was started again, and refuses the changes of a peer. It
+    /// does not wait for that peer to be in service, and no other domain replaces its content.
+    #[test]
+    fn test_a_rejected_peer_protects_the_content() {
+        for err in [
+            OperationError::ReplSupplierOutdated,
+            OperationError::ReplChangesMissed,
+        ] {
+            for automatic_refresh in [true, false] {
+                let tracker = replicated_with(&[PEER_1, PEER_2], automatic_refresh, false);
+                tracker.notify_replication_not_applied(PEER_1, &err, T0 + 1);
+                assert_eq!(
+                    tracker.compute_serving_readiness(T0 + 1),
+                    ServingReadiness::Ready
+                );
+                assert!(!tracker.notify_replication_domain_mismatch(PEER_2, T0 + 2));
+            }
+        }
     }
 
     /// The failures of one peer are not ended or continued by those of another.
