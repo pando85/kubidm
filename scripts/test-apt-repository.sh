@@ -56,6 +56,7 @@ cat "${work}/other.asc" "${work}/key.asc" > "${work}/change.asc"
 APT_KEYRING="${work}/change.asc" APT_SIGNING_KEY="$(gpg --armor --export-secret-keys "${other}")" \
     scripts/make-apt-repository.sh "${work}/debs" "${work}/apt-change"
 
+# shellcheck source=scripts/container-pull-lib.sh disable=SC1091
 source scripts/container-pull-lib.sh
 ensure_image "${image}"
 

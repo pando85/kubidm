@@ -1,4 +1,4 @@
-# shellcheck shell=bash
+#!/usr/bin/env bash
 # Pulling images for the container test scripts.
 
 # pull_image <image>: a registry answers with an error now and then, so try up to four times.
