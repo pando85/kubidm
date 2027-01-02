@@ -12,6 +12,10 @@ import { picture, ready, signIn, unlock } from "./steps.mjs";
 
 // The pages for access rules and sign-in policies: as pictures, and the step between a form and
 // saving it, which needs a browser.
+//
+// The files run in the order of their names, and this one has to run before requests.e2e.mjs: that
+// one adds an approval policy, and from then on nobody gets into a group of administrators without
+// an approved request.
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const heading = (page) => page.locator("h1");
 
