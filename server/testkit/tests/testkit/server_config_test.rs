@@ -1,5 +1,6 @@
 //! Kubidm: `password_minimum_strength` as an operator sets it, with the real `kubidmd` binary: in
-//! `server.toml` and in the environment. And what `kubidmd` prints about a wrong `server.toml`.
+//! `server.toml` and in the environment. And what `kubidmd` prints about a wrong `server.toml`,
+//! or about a previous backup key that is missing.
 
 use super::backup_cli_test::kubidmd_binary;
 use std::path::Path;
@@ -147,6 +148,56 @@ fn test_password_minimum_strength_logged() {
             assert!(printed.contains("2, 3 or 4"), "{printed}");
         }
     }
+}
+
+/// A previous backup key that can not be read is no reason to stop, but the operator has to see
+/// it before a recovery needs the key.
+#[test]
+fn test_previous_backup_key_that_is_missing_is_a_warning() {
+    let dir = tempfile::tempdir().expect("Failed to create a directory");
+    write_server_toml(dir.path(), "");
+    let (output, printed) = run(dir.path(), "cert-generate", &[]);
+    assert!(output.status.success(), "{printed}");
+
+    const SECRET: &str = "a passphrase of this test";
+    let current = dir.path().join("current.pass");
+    let previous = dir.path().join("previous.pass");
+    std::fs::write(&current, SECRET).expect("Failed to write the passphrase");
+    write_server_toml(
+        dir.path(),
+        &format!(
+            r#"[online_backup]
+path = '{}'
+
+[online_backup.encryption]
+enabled = true
+key_source = "Passphrase"
+passphrase_file = '{}'
+
+[[online_backup.encryption.previous_keys]]
+key_source = "Passphrase"
+passphrase_file = '{}'"#,
+            dir.path().display(),
+            current.display(),
+            previous.display()
+        ),
+    );
+
+    const WARNING: &str = "online_backup.encryption.previous_keys[0] can not be used";
+    let (output, printed) = run(dir.path(), "configtest", &[]);
+    assert!(output.status.success(), "{printed}");
+    assert_eq!(printed.matches(WARNING).count(), 1, "{printed}");
+    assert!(
+        printed.contains(&previous.display().to_string()),
+        "{printed}"
+    );
+    assert!(!printed.contains(SECRET), "{printed}");
+
+    std::fs::write(&previous, SECRET).expect("Failed to write the passphrase");
+    let (output, printed) = run(dir.path(), "configtest", &[]);
+    assert!(output.status.success(), "{printed}");
+    assert!(!printed.contains(WARNING), "{printed}");
+    assert!(!printed.contains(SECRET), "{printed}");
 }
 
 /// The output of the server goes to a log, so a wrong line must not show the secret on it.

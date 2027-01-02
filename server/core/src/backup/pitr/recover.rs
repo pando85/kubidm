@@ -26,6 +26,7 @@ use super::offline::{adopt_handed_over_bases, read_handed_over_bases};
 use super::settings::BaseLocation;
 use super::store::{PitrStore, SegmentKeys};
 use super::{blocking, PitrError, PitrLocation, PitrSettings};
+use crate::backup::artifact::check_listed_base;
 use crate::backup::cli::RestoreStatus;
 use crate::backup::encryption::{is_encrypted_artifact, read_encryption_header, MAX_HEADER_LEN};
 use crate::backup::restore::{RestoreError, RestoreOutcome};
@@ -1056,6 +1057,7 @@ pub fn target_cid(manifest: &PitrManifest, ts: Duration) -> String {
 ///
 /// With encryption enabled, a plain base backup or segment is refused unless
 /// `allow_unencrypted` is set: neither it nor the manifest that lists it is authenticated.
+/// So is a base backup that only a previous key opens and that the manifest has no checksum of.
 pub async fn pitr_recover_server_core(
     config: &Configuration,
     target: &RecoveryTargetSpec,
@@ -1087,6 +1089,13 @@ pub async fn pitr_recover_server_core(
             plan.base.server_version,
             env!("KUBIDM_PKG_SERIES")
         )));
+    }
+
+    // A base that is not the one the manifest lists is refused, whatever key it has. Restoring
+    // it checks the bytes that are read then; this tells it before any other work, and a dry
+    // run too.
+    if let BaseLocation::Local(dir) = &opened.settings.bases {
+        check_local_base(&dir.join(&plan.base.key), &plan.base).await?;
     }
 
     // Before any segment is read: after a key rotation, the plan may need a key that is not
@@ -1146,6 +1155,7 @@ pub async fn pitr_recover_server_core(
     let committed = crate::backup::restore::restore_and_replay_commit(
         config,
         base.path(),
+        Some(&plan.base),
         replay.into_records(),
         allow_unencrypted,
     )
@@ -1251,6 +1261,22 @@ fn accept_manifest(state: ManifestState, allow_unencrypted: bool) -> Result<bool
     Err(err)
 }
 
+/// Refuse a local base backup whose content is not what the manifest lists. Fetching it
+/// reports one that is not there.
+async fn check_local_base(path: &Path, base: &PitrBaseBackup) -> Result<(), PitrError> {
+    let path = path.to_path_buf();
+    let listed = base.clone();
+    let checked = blocking(move || Ok(check_listed_base(&path, &listed))).await?;
+    match checked {
+        Err(BackupOpenError::Io { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
+            Ok(())
+        }
+        checked => checked.map_err(|err| base_restore_error(&base.key, RestoreError::Open(err))),
+    }
+}
+
 /// Why the base backup `key` could not be restored: a base that the configured key does not
 /// open is an encryption error, like a segment is, and not a problem of the database.
 fn base_restore_error(key: &str, err: RestoreError) -> PitrError {
@@ -1275,6 +1301,18 @@ fn base_restore_error(key: &str, err: RestoreError) -> PitrError {
         }
         RestoreError::Open(err @ BackupOpenError::PlainUnderEncryptedName { .. }) => {
             PitrError::NotRecoverable(format!("base backup {key}: {err}"))
+        }
+        RestoreError::Open(err @ BackupOpenError::ChecksumMismatch { .. }) => {
+            PitrError::NotRecoverable(format!(
+                "base backup {key}: {err}. Use another copy of it (--region), or an earlier \
+                 base backup with an earlier target"
+            ))
+        }
+        RestoreError::Open(err @ BackupOpenError::PreviousKeyWithoutChecksum { .. }) => {
+            PitrError::NotRecoverable(format!(
+                "base backup {key}: {err}. If you trust where it comes from, run the command \
+                 again with --allow-unencrypted"
+            ))
         }
     }
 }
@@ -2167,6 +2205,26 @@ mod tests {
             PitrError::NotRecoverable(msg) => assert!(!msg.contains("--allow"), "{msg}"),
             other => panic!("expected a refusal, got {other:?}"),
         }
+        let mismatch = BackupOpenError::ChecksumMismatch {
+            name: key.to_string(),
+            expected: "aa".to_string(),
+            actual: "bb".to_string(),
+        };
+        match base_restore_error(key, RestoreError::Open(mismatch)) {
+            PitrError::NotRecoverable(msg) => assert!(!msg.contains("--allow"), "{msg}"),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        // An older manifest can't tell whether it was replaced.
+        let unlisted = BackupOpenError::PreviousKeyWithoutChecksum {
+            key_identifier: "old-key".to_string(),
+        };
+        match base_restore_error(key, RestoreError::Open(unlisted)) {
+            PitrError::NotRecoverable(msg) => assert!(
+                msg.contains("old-key") && msg.contains("--allow-unencrypted"),
+                "{msg}"
+            ),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
         let missing = BackupOpenError::Io {
             path: "/backups/base".to_string(),
             source: std::io::ErrorKind::NotFound.into(),
@@ -2242,13 +2300,14 @@ mod tests {
         // Before encryption is enabled: a base and a plain segment, kept as it is.
         let plain_archive = PitrArchive::new(plain_settings.clone(), archiver.clone());
         let key = "backup-2024-01-01T00:00:00Z.json.gz.enc";
-        fs::write(backup_dir.join(key), b"base").unwrap();
+        fs::write(backup_dir.join(key), b"{}").unwrap();
         plain_archive
             .register_base_backup_at(
                 Duration::from_secs(1000),
                 &bases,
                 key,
                 "2024-01-01T00:00:00Z",
+                BASE_CHECKSUM,
                 &report(1000, server),
             )
             .await

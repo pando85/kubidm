@@ -26,7 +26,7 @@ use kubidmd_lib::{
 };
 use time::format_description::well_known::Rfc3339;
 
-use super::artifact::backup_file_key_identifier;
+use super::artifact::{artifact_checksum, backup_file_key_identifier};
 use super::{
     backup_identity, backup_name_timestamp, compare_backup_names, is_backup_artifact_name,
     lag_metrics_from_health,
@@ -155,6 +155,13 @@ pub async fn backup_server_core(
 
     let artifact = Bytes::from(artifact);
     if let Some(dst_path) = dst_path {
+        let checksum = match artifact_checksum(artifact.clone()).await {
+            Ok(checksum) => checksum,
+            Err(err) => {
+                error!(%err, "Backup failed: unable to compute the checksum of the backup");
+                return false;
+            }
+        };
         // Written next to the destination, synced and read back before it gets its name,
         // so the destination only ever holds a complete, verified backup. A rejected
         // artifact is kept under an `.invalid` suffix for inspection.
@@ -166,7 +173,7 @@ pub async fn backup_server_core(
         };
         info!("Backup written to {}", dst_path.display());
         // The backup has succeeded; whether it is a point-in-time recovery base is reported.
-        report_manual_base(pitr::note_manual_backup(config, dst_path, &report).await);
+        report_manual_base(pitr::note_manual_backup(config, dst_path, &checksum, &report).await);
     } else {
         if report_backup_verification(
             verify_backup_output_async(artifact.clone(), name, compression, encryptor.as_ref())
@@ -411,7 +418,7 @@ pub async fn restore_server_core(
 ) -> Result<RestoreStatus, OperationError> {
     let _wal_lock = lock_wal_dir_for_restore(config).await?;
     let committed =
-        restore_and_replay_commit(config, dst_path, Vec::new(), allow_unencrypted).await?;
+        restore_and_replay_commit(config, dst_path, None, Vec::new(), allow_unencrypted).await?;
     finish_restore(config, committed).await
 }
 
@@ -752,7 +759,8 @@ pub async fn restore_s3_database(
     );
 
     let committed =
-        restore_and_replay_commit(config, &fetched.path, Vec::new(), allow_unencrypted).await?;
+        restore_and_replay_commit(config, &fetched.path, None, Vec::new(), allow_unencrypted)
+            .await?;
     // Remove the downloaded artifact.
     drop(fetched);
     finish_restore(config, committed).await

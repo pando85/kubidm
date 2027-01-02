@@ -12,19 +12,22 @@
 
 use std::fmt;
 use std::fs::File;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
+use bytes::Bytes;
 use kubidm_proto::backup::{
     is_encrypted_backup_name, BackupArtifactIdentity, BackupCompression, BackupEncryptionConfig,
-    BackupEncryptionHeader, BACKUP_ENCRYPTED_SUFFIX, BACKUP_ENCRYPTION_MAGIC,
+    BackupEncryptionHeader, PitrBaseBackup, BACKUP_ENCRYPTED_SUFFIX, BACKUP_ENCRYPTION_MAGIC,
 };
+use sha2::{Digest, Sha256};
 
 use super::encryption::{
     is_encrypted_artifact, read_encryption_header, BackupDecryptor, BackupEncryptionError,
-    BackupEncryptor, MAX_HEADER_LEN,
+    BackupEncryptor, Decrypted, MAX_HEADER_LEN,
 };
 use super::retention::backup_name_timestamp;
+use super::run_blocking;
 
 /// A backup artifact resolved to the plaintext a restore can parse.
 pub struct OpenedBackup {
@@ -80,6 +83,15 @@ pub enum BackupOpenError {
     /// container. Whoever can write to the backup store could otherwise swap an encrypted
     /// backup for an unauthenticated plain one.
     PlainUnderEncryptedName { name: String },
+    /// The base backup is not the one the PITR manifest lists: it was damaged or replaced.
+    ChecksumMismatch {
+        name: String,
+        expected: String,
+        actual: String,
+    },
+    /// Only a previous key opens the base backup, and the PITR manifest has no checksum of
+    /// it. Whoever has that key could have replaced it, and nothing would show it.
+    PreviousKeyWithoutChecksum { key_identifier: String },
     /// The container is malformed or the key does not open it.
     Decrypt(BackupEncryptionError),
 }
@@ -111,12 +123,32 @@ impl fmt::Display for BackupOpenError {
                 "{name} is named as an encrypted backup ({BACKUP_ENCRYPTED_SUFFIX}) but is not \
                  an encrypted container; it may have been replaced, so it is refused"
             ),
+            BackupOpenError::ChecksumMismatch {
+                name,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "{name} is not the backup that the PITR manifest lists (expected sha256 \
+                 {expected}, got {actual}); it was damaged or replaced, so it is refused"
+            ),
+            BackupOpenError::PreviousKeyWithoutChecksum { key_identifier } => write!(
+                f,
+                "the backup is encrypted with the previous key '{key_identifier}' and the PITR \
+                 manifest has no checksum of it, as releases up to 1.13.0-rc.6 recorded none; \
+                 whoever has that key could have replaced the backup"
+            ),
             BackupOpenError::Decrypt(err) => write!(f, "{err}"),
         }
     }
 }
 
 impl std::error::Error for BackupOpenError {}
+
+/// The SHA-256 (hex) of a stored artifact, computed on the blocking thread pool.
+pub(crate) async fn artifact_checksum(artifact: Bytes) -> std::io::Result<String> {
+    run_blocking(move || Ok(hex::encode(Sha256::digest(&artifact)))).await
+}
 
 /// What a backup stored under `name` (a path, file name or object key) is sealed and
 /// opened as: the backup taken at the timestamp of an automatically generated name, or any
@@ -305,6 +337,51 @@ pub(crate) fn backup_file_key_identifier(path: &Path) -> Result<Option<String>, 
     }
 }
 
+/// Refuse the artifact at `path` when its SHA-256 is not the one the PITR manifest lists.
+fn check_listed_checksum(
+    path: &Path,
+    expected: &str,
+    actual: String,
+) -> Result<(), BackupOpenError> {
+    if actual == expected {
+        return Ok(());
+    }
+    Err(BackupOpenError::ChecksumMismatch {
+        name: path.display().to_string(),
+        expected: expected.to_string(),
+        actual,
+    })
+}
+
+/// Read the whole file at `path`, check it against the SHA-256 `expected` and return it
+/// positioned at its start. It never has to fit in memory.
+fn open_listed_file(path: &Path, expected: &str) -> Result<File, BackupOpenError> {
+    let io_err = io_error(path);
+    let mut file = File::open(path).map_err(&io_err)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(len) => hasher.update(buffer.get(..len).unwrap_or_default()),
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(io_err(err)),
+        }
+    }
+    check_listed_checksum(path, expected, hex::encode(hasher.finalize()))?;
+    file.rewind().map_err(&io_err)?;
+    Ok(file)
+}
+
+/// Check the stored base backup at `path` against the checksum the PITR manifest lists for
+/// it, if any.
+pub(crate) fn check_listed_base(path: &Path, base: &PitrBaseBackup) -> Result<(), BackupOpenError> {
+    match &base.checksum_sha256 {
+        Some(expected) => open_listed_file(path, expected).map(|_| ()),
+        None => Ok(()),
+    }
+}
+
 /// The whole encrypted artifact: its `head` and the rest of `file` behind it.
 fn read_encrypted_rest(
     path: &Path,
@@ -351,7 +428,7 @@ pub async fn open_backup_file_with_config(
     path: &Path,
     encryption: Option<&BackupEncryptionConfig>,
 ) -> Result<OpenedBackup, BackupOpenError> {
-    open_backup_file_checked(path, encryption, true).await
+    open_backup_file_checked(path, encryption, true, None).await
 }
 
 /// [`open_backup_file_with_config`] for a restore: when `encryption` is enabled, a plain
@@ -364,19 +441,38 @@ pub async fn open_backup_file_for_restore(
     encryption: Option<&BackupEncryptionConfig>,
     allow_unencrypted: bool,
 ) -> Result<OpenedBackup, BackupOpenError> {
-    open_backup_file_checked(path, encryption, allow_unencrypted).await
+    open_backup_file_checked(path, encryption, allow_unencrypted, None).await
+}
+
+/// [`open_backup_file_for_restore`] for the base backup `base` of a point-in-time recovery.
+/// The PITR manifest chose it, not the operator, so it must be the backup that the manifest
+/// lists: a content with another checksum is always refused.
+///
+/// A base without a checksum is opened with the current key as before. One that only a
+/// previous key opens is refused unless `allow_unencrypted` is set, like a plain one: the
+/// previous key may have been replaced because it leaked, and the seal of the manifest says
+/// nothing about the content of such a base.
+pub(crate) async fn open_base_backup_for_recovery(
+    path: &Path,
+    base: &PitrBaseBackup,
+    encryption: Option<&BackupEncryptionConfig>,
+    allow_unencrypted: bool,
+) -> Result<OpenedBackup, BackupOpenError> {
+    open_backup_file_checked(path, encryption, allow_unencrypted, Some(base)).await
 }
 
 async fn open_backup_file_checked(
     path: &Path,
     encryption: Option<&BackupEncryptionConfig>,
     allow_unencrypted: bool,
+    base: Option<&PitrBaseBackup>,
 ) -> Result<OpenedBackup, BackupOpenError> {
+    let listed_checksum = base.and_then(|base| base.checksum_sha256.clone());
     let owned_path = path.to_path_buf();
     let head = off_runtime(path, move || read_artifact_head(&owned_path)).await?;
 
     let (file, head, header) = match head {
-        ArtifactHead::Plain(opened) => {
+        ArtifactHead::Plain(mut opened) => {
             if encryption.is_some_and(|config| config.enabled) {
                 if !allow_unencrypted {
                     return Err(BackupOpenError::NotEncrypted);
@@ -388,6 +484,13 @@ async fn open_backup_file_checked(
                      it comes from",
                     path.display()
                 );
+            }
+            if let Some(expected) = listed_checksum {
+                // Read from the same open file that was checked.
+                let owned_path = path.to_path_buf();
+                let file =
+                    off_runtime(path, move || open_listed_file(&owned_path, &expected)).await?;
+                opened.reader = Box::new(file);
             }
             return Ok(opened);
         }
@@ -412,9 +515,21 @@ async fn open_backup_file_checked(
     };
 
     let owned_path = path.to_path_buf();
-    let data = off_runtime(path, move || read_encrypted_rest(&owned_path, file, head)).await?;
-    let (plaintext, header) = decryptor
-        .decrypt(data, backup_identity(path))
+    let has_checksum = listed_checksum.is_some();
+    let data = off_runtime(path, move || {
+        let data = read_encrypted_rest(&owned_path, file, head)?;
+        if let Some(expected) = listed_checksum {
+            check_listed_checksum(&owned_path, &expected, hex::encode(Sha256::digest(&data)))?;
+        }
+        Ok(data)
+    })
+    .await?;
+    let Decrypted {
+        plaintext,
+        header,
+        previous_key,
+    } = decryptor
+        .open(data, backup_identity(path))
         .await
         .map_err(|err| match err {
             // The missing key may be the right one, so this says nothing about the artifact.
@@ -426,6 +541,18 @@ async fn open_backup_file_checked(
             },
             err => BackupOpenError::Decrypt(err),
         })?;
+    if base.is_some() && previous_key && !has_checksum {
+        let err = BackupOpenError::PreviousKeyWithoutChecksum {
+            key_identifier: header.key_identifier.clone(),
+        };
+        if !allow_unencrypted {
+            return Err(err);
+        }
+        warn!(
+            "{}: {err}. It is used because of --allow-unencrypted",
+            path.display()
+        );
+    }
     Ok(opened_encrypted(plaintext, header))
 }
 
@@ -859,6 +986,126 @@ mod tests {
             Err(BackupOpenError::Decrypt(
                 BackupEncryptionError::NoConfiguredKey { .. }
             ))
+        ));
+    }
+
+    /// The base backup `name` in a manifest, with the SHA-256 of `content` if it has one.
+    fn listed_base(name: &str, content: Option<&[u8]>) -> PitrBaseBackup {
+        PitrBaseBackup {
+            key: name.to_string(),
+            timestamp: String::new(),
+            watermark_ts: std::time::Duration::from_secs(1),
+            server_version: String::new(),
+            server_uuid: None,
+            checksum_sha256: content.map(|content| hex::encode(Sha256::digest(content))),
+        }
+    }
+
+    /// Somebody with an old key can make a backup that the configuration opens, under the
+    /// name and the timestamp of a newer one. A recovery does not take it for the listed one.
+    #[tokio::test]
+    async fn test_recovery_only_opens_the_listed_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let current_path = dir.path().join("current");
+        std::fs::write(&current_path, "current\n").unwrap();
+        let old_path = dir.path().join("old");
+        std::fs::write(&old_path, "old\n").unwrap();
+        let encryption = BackupEncryptionConfig {
+            previous_keys: vec![PreviousBackupKey {
+                passphrase_file: Some(old_path),
+                ..PreviousBackupKey::default()
+            }],
+            ..config(Some(&current_path))
+        };
+        let name = "backup-2026-10-01T00:00:00Z.json.gz.enc";
+        let path = dir.path().join(name);
+        let seal = |key: &[u8], content: &[u8]| {
+            encryptor(key)
+                .encrypt(
+                    &gzip(content),
+                    BackupCompression::Gzip,
+                    &backup_identity(Path::new(name)),
+                )
+                .unwrap()
+        };
+        let open = |listed: Option<&[u8]>, allow_unencrypted: bool| {
+            let base = listed_base(name, listed);
+            let (path, encryption) = (path.clone(), encryption.clone());
+            async move {
+                open_base_backup_for_recovery(&path, &base, Some(&encryption), allow_unencrypted)
+                    .await
+            }
+        };
+        let current = seal(b"current", b"current");
+        let old = seal(b"old", b"old");
+
+        // The listed backup, whichever configured key it has.
+        for (stored, content) in [(&current, b"current".as_slice()), (&old, b"old".as_slice())] {
+            std::fs::write(&path, stored).unwrap();
+            let opened = open(Some(stored.as_slice()), false).await.unwrap();
+            assert_eq!(read_all(opened.reader), gzip(content));
+        }
+
+        // The old backup in the place of the new one. The operator can't allow it by mistake.
+        for allow_unencrypted in [false, true] {
+            match open(Some(current.as_slice()), allow_unencrypted).await {
+                Err(err @ BackupOpenError::ChecksumMismatch { .. }) => {
+                    assert!(err.to_string().contains("replaced"), "{err}")
+                }
+                other => panic!("expected ChecksumMismatch, got {other:?}"),
+            }
+        }
+
+        // A manifest of an older release lists no checksum. The seal of the manifest then
+        // says nothing about the content, so only the current key is enough.
+        match open(None, false).await {
+            Err(err @ BackupOpenError::PreviousKeyWithoutChecksum { .. }) => {
+                assert!(err.to_string().contains("no checksum"), "{err}")
+            }
+            other => panic!("expected PreviousKeyWithoutChecksum, got {other:?}"),
+        }
+        let opened = open(None, true).await.unwrap();
+        assert_eq!(read_all(opened.reader), gzip(b"old"));
+        std::fs::write(&path, &current).unwrap();
+        let opened = open(None, false).await.unwrap();
+        assert_eq!(read_all(opened.reader), gzip(b"current"));
+    }
+
+    /// Without encryption the checksum is checked too, of the bytes that are then read.
+    #[tokio::test]
+    async fn test_recovery_checks_a_plain_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = "backup-2026-10-01T00:00:00Z.json";
+        let path = dir.path().join(name);
+        // More than one read of the checksum.
+        let content = vec![b' '; 200 * 1024];
+        std::fs::write(&path, &content).unwrap();
+
+        let base = listed_base(name, Some(&content));
+        check_listed_base(&path, &base).unwrap();
+        let opened = open_base_backup_for_recovery(&path, &base, None, false)
+            .await
+            .unwrap();
+        assert_eq!(read_all(opened.reader), content);
+        let older = listed_base(name, None);
+        check_listed_base(&path, &older).unwrap();
+        let opened = open_base_backup_for_recovery(&path, &older, None, false)
+            .await
+            .unwrap();
+        assert_eq!(read_all(opened.reader), content);
+
+        let other = listed_base(name, Some(b"{}"));
+        assert!(matches!(
+            check_listed_base(&path, &other),
+            Err(BackupOpenError::ChecksumMismatch { .. })
+        ));
+        assert!(matches!(
+            open_base_backup_for_recovery(&path, &other, None, true).await,
+            Err(BackupOpenError::ChecksumMismatch { .. })
+        ));
+        assert!(matches!(
+            check_listed_base(&dir.path().join("gone"), &other),
+            Err(BackupOpenError::Io { .. })
         ));
     }
 

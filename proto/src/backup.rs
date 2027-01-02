@@ -1558,6 +1558,10 @@ pub struct PitrBaseBackup {
     /// recorded; such a base never replays across a [`PitrServerUuidChange`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_uuid: Option<Uuid>,
+    /// SHA-256 (hex) of the stored backup, encrypted when it is. Recovery refuses a backup
+    /// with another content. None for a base indexed before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checksum_sha256: Option<String>,
 }
 
 /// The server of an archive took a new identity at `at_ts`: a replication refresh replaced
@@ -2112,6 +2116,7 @@ mod wal_tests {
             watermark_ts: Duration::from_secs(watermark),
             server_version: "test".to_string(),
             server_uuid: None,
+            checksum_sha256: None,
         }
     }
 
@@ -2273,6 +2278,38 @@ mod wal_tests {
             .validate()
             .unwrap_err()
             .contains("segment_size_bytes must be at most"));
+    }
+
+    /// Releases up to 1.13.0-rc.6 wrote no checksum of a base, and have to read one.
+    #[test]
+    fn test_pitr_base_backup_checksum_is_optional() {
+        let older = base("backup-1", 10);
+        let text = serde_json::to_string(&older).unwrap();
+        assert!(!text.contains("checksum"), "{text}");
+        assert_eq!(
+            serde_json::from_str::<PitrBaseBackup>(&text).unwrap(),
+            older
+        );
+
+        let newer = PitrBaseBackup {
+            checksum_sha256: Some("abc".to_string()),
+            ..older
+        };
+        let text = serde_json::to_string(&newer).unwrap();
+        assert_eq!(
+            serde_json::from_str::<PitrBaseBackup>(&text).unwrap(),
+            newer
+        );
+
+        // The fields of the older releases.
+        #[derive(Deserialize)]
+        struct OlderBase {
+            key: String,
+            #[serde(default)]
+            server_uuid: Option<Uuid>,
+        }
+        let read: OlderBase = serde_json::from_str(&text).unwrap();
+        assert_eq!((read.key.as_str(), read.server_uuid), ("backup-1", None));
     }
 
     #[test]

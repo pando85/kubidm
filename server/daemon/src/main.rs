@@ -40,7 +40,10 @@ use kubidmd_core::{
         ProtoDomainUpgradeCheckStatus, ReplicationFence, ReplicationSyncResult,
     },
     audit_restore,
-    backup::pitr::{pitr_list_server_core, pitr_recover_server_core, RecoveryTargetSpec},
+    backup::{
+        pitr::{pitr_list_server_core, pitr_recover_server_core, RecoveryTargetSpec},
+        previous_key_problems,
+    },
     backup_server_core, cert_generate_core,
     config::{Configuration, ServerConfigUntagged},
     create_server_core, dbscan_get_id2entry_core, dbscan_list_id2entry_core,
@@ -1595,6 +1598,13 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
             } else {
                 info!("Running in server mode ...");
             };
+
+            // Checked here, as nothing is logged yet when the configuration is read.
+            if let Some(online_backup) = &config.online_backup {
+                for problem in previous_key_problems(&online_backup.encryption) {
+                    warn!("online_backup.encryption.{problem}");
+                }
+            }
 
             // Verify the TLS configs.
             if let Some(tls_config) = config.tls_config.as_ref() {

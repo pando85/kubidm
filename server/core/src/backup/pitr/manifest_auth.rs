@@ -16,8 +16,11 @@
 //!
 //! The `previous_keys` of the configuration never open a seal. They are there for the backups
 //! and segments made with them, and the server seals the manifest again with the current key
-//! each time it changes the archive. Otherwise a key that was replaced because it leaked
-//! could still decide what a recovery replays.
+//! each time it changes the archive. The manifest holds the SHA-256 of every segment and base
+//! backup, and recovery refuses another content. So a key that was replaced because it leaked
+//! does not decide what a recovery restores. Releases up to 1.13.0-rc.6 recorded no checksum
+//! of a base backup: one that only a previous key opens is then refused, unless the operator
+//! trusts it.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -387,13 +390,17 @@ mod tests {
             ManifestState::Authentic
         ));
 
-        // A segment less, or a field this version does not know: refused on every host.
+        // A segment less, a field this version does not know, or another checksum of a base
+        // backup: refused on every host.
         for edit in [
             |fields: &mut serde_json::Map<String, Value>| {
                 fields["segments"].as_array_mut().unwrap().pop();
             },
             |fields: &mut serde_json::Map<String, Value>| {
                 fields.insert("extra".to_string(), Value::Bool(true));
+            },
+            |fields: &mut serde_json::Map<String, Value>| {
+                fields["base_backups"][0]["checksum_sha256"] = Value::String("00".to_string());
             },
         ] {
             server.save(&store, &mut written, NOW).await.unwrap();

@@ -1404,6 +1404,24 @@ fn test_pitr_recovers_across_two_key_rotations() {
 
         // With every key the plan needs, in any order.
         let recovered = with_keys("recovered.db", "third", &["first", "second"]);
+
+        // But not with another base backup than the listed one, which a dry run finds too.
+        let base = backup_dir.join(&manifest.base_backups[0].key);
+        let stored = std::fs::read(&base).expect("Failed to read the base backup");
+        let mut changed = stored.clone();
+        *changed.last_mut().expect("The base backup is empty") ^= 1;
+        std::fs::write(&base, &changed).expect("Failed to change the base backup");
+        for dry_run in [true, false] {
+            let refused =
+                boxed(|| pitr_recover_server_core(&recovered, &target, dry_run, None, true)).await;
+            assert!(
+                matches!(&refused, Err(PitrError::NotRecoverable(msg)) if msg.contains(OTHER_BASE)),
+                "{refused:?}"
+            );
+        }
+        assert!(!workdir.path().join("recovered.db").exists());
+        std::fs::write(&base, &stored).expect("Failed to put the base backup back");
+
         let dry = boxed(|| pitr_recover_server_core(&recovered, &target, true, None, false)).await;
         assert!(dry.is_ok(), "{dry:?}");
         boxed(|| pitr_recover_server_core(&recovered, &target, false, None, false))
@@ -1414,6 +1432,156 @@ fn test_pitr_recovers_across_two_key_rotations() {
             assert!(person_exists(&env.rsclient, name).await, "{name}");
         }
         env.core_handle.shutdown().await;
+    }));
+}
+
+/// What `recover` says about a base backup that is not the one the manifest lists.
+const OTHER_BASE: &str = "is not the backup that the PITR manifest lists";
+
+/// The host is lost right after a change of the key, with everything in S3. As the runbook
+/// says: the new host swaps the two keys for the recovery, because the manifest is still
+/// sealed with the old one, and the server that starts there seals it with the new one. Then
+/// any host recovers across the change, and refuses an old base in the place of a newer one.
+#[test]
+fn test_pitr_s3_recovers_across_a_key_rotation_on_new_hosts() {
+    const USER_FIRST_KEY: &str = "pitr_user_first_key";
+
+    let Some(s3_config) = test_s3_config("pitr-test") else {
+        return;
+    };
+
+    run(Box::pin(async {
+        let sdk = boxed(|| sdk_client(&s3_config)).await;
+        boxed(|| ensure_bucket(&sdk, &s3_config.bucket)).await;
+        assert!(boxed(|| object_keys(&sdk, &s3_config)).await.is_empty());
+
+        let workdir = tempfile::tempdir().expect("Failed to create workdir");
+        let passphrase_file = |name: &str| workdir.path().join(format!("{name}.passphrase"));
+        for name in ["first", "second"] {
+            std::fs::write(
+                passphrase_file(name),
+                format!("the {name} passphrase of this test\n"),
+            )
+            .expect("Failed to write a passphrase");
+        }
+        let keys = |current: &str, previous: Option<&str>| BackupEncryptionConfig {
+            key_identifier: None,
+            passphrase_file: Some(passphrase_file(current)),
+            previous_keys: previous
+                .map(|name| PreviousBackupKey {
+                    passphrase_file: Some(passphrase_file(name)),
+                    ..PreviousBackupKey::default()
+                })
+                .into_iter()
+                .collect(),
+            ..pitr_encryption(workdir.path())
+        };
+        // Every host has its own WAL directory.
+        let on_host = |host: &str, encryption: &BackupEncryptionConfig| {
+            let host = workdir.path().join(host);
+            std::fs::create_dir_all(&host).expect("Failed to create a host directory");
+            with_encryption(
+                pitr_config(
+                    &host.join("kubidm.db"),
+                    &host.join("backups"),
+                    &host.join("wal"),
+                    Some(s3_config.clone()),
+                ),
+                encryption,
+            )
+        };
+        let old_keys = keys("first", None);
+        let new_keys = keys("second", Some("first"));
+
+        // A base backup and some history under the first key.
+        let mut env = boxed(|| setup_async_test(on_host("lost", &old_keys))).await;
+        boxed(|| populate(&env)).await;
+        boxed(|| {
+            env.core_handle.trigger_s3_backup(
+                s3_config.clone(),
+                7,
+                BackupCompression::Gzip,
+                &old_keys,
+            )
+        })
+        .await
+        .expect("S3 backup under the first key failed");
+        boxed(|| {
+            env.rsclient
+                .idm_person_account_create(USER_FIRST_KEY, "First key")
+        })
+        .await
+        .expect("Failed to create the person under the first key");
+        boxed(|| env.core_handle.shutdown()).await;
+
+        // The new key does not open the seal of the manifest, and the previous one may not.
+        let latest = RecoveryTargetSpec::Latest;
+        let config = on_host("new", &new_keys);
+        let refused =
+            boxed(|| pitr_recover_server_core(&config, &latest, false, None, false)).await;
+        assert!(
+            matches!(refused, Err(PitrError::Encryption(_))),
+            "{refused:?}"
+        );
+        // With the keys swapped it works. That seals the manifest with the old key again, and
+        // the server on this host still takes it as its own.
+        let swapped = on_host("new", &keys("first", Some("second")));
+        boxed(|| pitr_recover_server_core(&swapped, &latest, false, None, false))
+            .await
+            .expect("Recovery with the swapped keys failed");
+        let env = boxed(|| setup_async_test(config.clone())).await;
+        login_put_admin_idm_admins(&env.rsclient).await;
+        let target = RecoveryTargetSpec::Time(boxed(|| write_history(env)).await);
+        // A base backup under the second key.
+        let mut env = boxed(|| setup_async_test(config)).await;
+        boxed(|| {
+            env.core_handle.trigger_s3_backup(
+                s3_config.clone(),
+                7,
+                BackupCompression::Gzip,
+                &new_keys,
+            )
+        })
+        .await
+        .expect("S3 backup under the second key failed");
+        boxed(|| env.core_handle.shutdown()).await;
+
+        // The first base backup in the place of the second one.
+        let manifest = boxed(|| s3_manifest(&sdk, &s3_config)).await;
+        let [first, second] = &manifest.base_backups[..] else {
+            panic!("Expected two base backups: {:?}", manifest.base_backups);
+        };
+        let first_base = boxed(|| s3_object(&sdk, &s3_config, &first.key)).await;
+        boxed(|| {
+            sdk.put_object()
+                .bucket(&s3_config.bucket)
+                .key(full_key(&s3_config, &second.key))
+                .body(ByteStream::from(first_base))
+                .send()
+        })
+        .await
+        .expect("Failed to replace the second base backup");
+        let other = on_host("other", &new_keys);
+        for allow_unencrypted in [false, true] {
+            let refused =
+                boxed(|| pitr_recover_server_core(&other, &latest, false, None, allow_unencrypted))
+                    .await;
+            assert!(
+                matches!(&refused, Err(PitrError::NotRecoverable(msg)) if msg.contains(OTHER_BASE)),
+                "{refused:?}"
+            );
+        }
+        assert!(!workdir.path().join("other").join("kubidm.db").exists());
+
+        // The target needs the first base backup and segments of both keys.
+        boxed(|| pitr_recover_server_core(&other, &target, false, None, false))
+            .await
+            .expect("Recovery across the change of the key failed");
+        let mut env = boxed(|| assert_state_at_target(other)).await;
+        assert!(person_exists(&env.rsclient, USER_FIRST_KEY).await);
+        boxed(|| env.core_handle.shutdown()).await;
+
+        boxed(|| delete_prefix(&sdk, &s3_config)).await;
     }));
 }
 

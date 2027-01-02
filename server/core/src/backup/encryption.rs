@@ -128,7 +128,7 @@ const MAX_KEY_ENDPOINT_BODY: usize = 64 * 1024;
 /// Largest encryption header accepted, in bytes. A real header is a few hundred bytes.
 pub(crate) const MAX_HEADER_LEN: usize = 64 * 1024;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum BackupEncryptionError {
     /// The data does not start with the encrypted backup magic.
     InvalidMagic,
@@ -215,7 +215,11 @@ impl fmt::Display for BackupEncryptionError {
                     keys.join("; ")
                 )?;
                 if *unavailable {
-                    write!(f, "Make the key that could not be read available again")
+                    write!(
+                        f,
+                        "Make the key that could not be read available again. If it is not the \
+                         key of this artifact, the artifact was damaged or modified"
+                    )
                 } else {
                     write!(
                         f,
@@ -353,13 +357,9 @@ pub fn validate_key_derivation_params(params: &KeyDerivationParams) -> Result<()
 /// enabled the key source is resolvable right now (the passphrase or key file exists and
 /// is readable, the endpoint URL parses). Disabled encryption is always accepted.
 ///
-/// A problem with one of the `previous_keys` is only a warning: they are needed to read old
-/// artifacts, and must never stop the server or its backups.
+/// The `previous_keys` are not checked here: they are needed to read old artifacts, and must
+/// never stop the server or its backups. See [`previous_key_problems`].
 pub fn validate_encryption_config(config: &BackupEncryptionConfig) -> Result<(), String> {
-    for problem in previous_key_problems(config) {
-        warn!("online_backup.encryption.{problem}");
-    }
-
     if !config.enabled {
         return Ok(());
     }
@@ -396,8 +396,9 @@ pub fn validate_encryption_config(config: &BackupEncryptionConfig) -> Result<(),
 
 /// Why the `previous_keys` of `config` can not open the artifacts they are there for, one
 /// text for each key with a problem. Like [`validate_encryption_config`], without any
-/// network access.
-fn previous_key_problems(config: &BackupEncryptionConfig) -> Vec<String> {
+/// network access. The server and its configuration test log them as warnings, once logging
+/// runs.
+pub fn previous_key_problems(config: &BackupEncryptionConfig) -> Vec<String> {
     if !config.enabled {
         return if config.previous_keys.is_empty() {
             Vec::new()
@@ -1028,6 +1029,14 @@ pub struct BackupDecryptor {
     keys: Arc<[ReadKey]>,
 }
 
+/// An artifact that a [`BackupDecryptor`] opened.
+pub(crate) struct Decrypted {
+    pub plaintext: Vec<u8>,
+    pub header: BackupEncryptionHeader,
+    /// Whether one of the previous keys opened it, and not the current one.
+    pub previous_key: bool,
+}
+
 /// One key of a [`BackupDecryptor`].
 #[derive(Debug)]
 struct ReadKey {
@@ -1037,8 +1046,12 @@ struct ReadKey {
     config: BackupEncryptionConfig,
     /// Why the options of a previous key are wrong.
     options: Result<(), String>,
-    /// The key, once it was read. A failure is not kept: the next artifact tries again.
+    /// The key, once it was read.
     loaded: OnceLock<BackupEncryptor>,
+    /// Why the key could not be read. It is not tried again for the next artifact, as a key
+    /// endpoint that is down costs [`KEY_ENDPOINT_TIMEOUT`] each time. This lasts as long as
+    /// the decryptor: one opened backup, or the segments of one recovery.
+    failure: OnceLock<BackupEncryptionError>,
 }
 
 impl ReadKey {
@@ -1048,6 +1061,7 @@ impl ReadKey {
             config: key.config.clone(),
             options: Ok(()),
             loaded: OnceLock::from(key),
+            failure: OnceLock::new(),
         }
     }
 
@@ -1068,6 +1082,7 @@ impl ReadKey {
             },
             options: check_previous_key_options(key),
             loaded: OnceLock::new(),
+            failure: OnceLock::new(),
         }
     }
 
@@ -1101,16 +1116,25 @@ impl ReadKey {
         if let Some(key) = self.loaded.get() {
             return Ok(key.clone());
         }
+        if let Some(err) = self.failure.get() {
+            return Err(err.clone());
+        }
+        match self.read().await {
+            Ok(key) => Ok(self.loaded.get_or_init(|| key).clone()),
+            Err(err) => Err(self.failure.get_or_init(|| err).clone()),
+        }
+    }
+
+    async fn read(&self) -> Result<BackupEncryptor, BackupEncryptionError> {
         self.options
             .clone()
             .map_err(BackupEncryptionError::InvalidConfiguration)?;
         info!("Reading the backup encryption key {}", self.label);
-        let key = Box::pin(BackupEncryptor::from_config(&self.config))
+        Box::pin(BackupEncryptor::from_config(&self.config))
             .await?
             .ok_or_else(|| {
                 BackupEncryptionError::KeySourceError("encryption is not enabled".to_string())
-            })?;
-        Ok(self.loaded.get_or_init(|| key).clone())
+            })
     }
 }
 
@@ -1147,9 +1171,25 @@ impl BackupDecryptor {
         data: Vec<u8>,
         expected: BackupArtifactIdentity,
     ) -> Result<(Vec<u8>, BackupEncryptionHeader), BackupEncryptionError> {
+        self.open(data, expected)
+            .await
+            .map(|opened| (opened.plaintext, opened.header))
+    }
+
+    /// [`Self::decrypt`], and whether the current key was the one that fits.
+    pub(crate) async fn open(
+        &self,
+        data: Vec<u8>,
+        expected: BackupArtifactIdentity,
+    ) -> Result<Decrypted, BackupEncryptionError> {
         let artifact = Arc::new((data, expected));
         if let [current] = &*self.keys {
-            return open_with(current.load().await?, artifact).await;
+            let (plaintext, header) = open_with(current.load().await?, artifact).await?;
+            return Ok(Decrypted {
+                plaintext,
+                header,
+                previous_key: false,
+            });
         }
 
         let (header, _) = read_encryption_header(&artifact.0)?;
@@ -1157,17 +1197,17 @@ impl BackupDecryptor {
 
         let mut candidates = Vec::new();
         let mut outcomes = Vec::new();
-        for key in self.keys.iter() {
+        for (index, key) in self.keys.iter().enumerate() {
             match key.rank(&header) {
-                Some(rank) => candidates.push((rank, key)),
+                Some(rank) => candidates.push((rank, index, key)),
                 None => outcomes.push(format!("{} has another identifier", key.label)),
             }
         }
         // Stable: among equals the current key is first.
-        candidates.sort_by_key(|(rank, _)| *rank);
+        candidates.sort_by_key(|(rank, _, _)| *rank);
 
         let mut unavailable = false;
-        for (_, key) in candidates {
+        for (_, index, key) in candidates {
             let loaded = match key.load().await {
                 Ok(loaded) => loaded,
                 Err(err) => {
@@ -1180,7 +1220,13 @@ impl BackupDecryptor {
                 Err(BackupEncryptionError::DecryptionFailed { .. }) => {
                     outcomes.push(format!("{} does not open it", key.label));
                 }
-                result => return result,
+                result => {
+                    return result.map(|(plaintext, header)| Decrypted {
+                        plaintext,
+                        header,
+                        previous_key: index > 0,
+                    })
+                }
             }
         }
         Err(BackupEncryptionError::NoConfiguredKey {
@@ -2712,7 +2758,7 @@ mod tests {
             .await
             .is_ok());
 
-        // Needed: the error names the file, and says nothing bad about the artifact.
+        // Needed: the error names the file.
         let old = sealed(&encryptor(b"old", None));
         let err = decryptor
             .decrypt(old.clone(), backup_id())
@@ -2732,13 +2778,24 @@ mod tests {
         assert!(
             text.contains("previous_keys[0]")
                 && text.contains("could not be read")
-                && text.contains(&missing.display().to_string())
-                && !text.contains("modified"),
+                && text.contains(&missing.display().to_string()),
             "{text}"
         );
 
-        // A failure is not remembered, a key that was read is.
+        // The damage to a backup of the current key can't be told from that.
+        let mut damaged = sealed(&current);
+        *damaged.last_mut().unwrap() ^= 1;
+        let err = decryptor.decrypt(damaged, backup_id()).await.unwrap_err();
+        assert!(err.to_string().contains("damaged or modified"), "{err}");
+
+        // The key is read once, whether that worked or not. The next command, and the next
+        // run of a server, tries again.
         std::fs::write(&missing, "old\n").unwrap();
+        assert!(decryptor.decrypt(old.clone(), backup_id()).await.is_err());
+        let decryptor = BackupDecryptor::from_config(&config)
+            .await
+            .unwrap()
+            .expect("enabled");
         assert!(decryptor.decrypt(old.clone(), backup_id()).await.is_ok());
         std::fs::remove_file(&missing).unwrap();
         assert!(decryptor.decrypt(old, backup_id()).await.is_ok());

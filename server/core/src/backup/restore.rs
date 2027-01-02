@@ -15,7 +15,7 @@ use std::io::Read;
 use std::path::Path;
 
 use kubidm_proto::{
-    backup::{BackupCompression, BackupEncryptionConfig},
+    backup::{BackupCompression, BackupEncryptionConfig, PitrBaseBackup},
     internal::{ConsistencyError, OperationError},
 };
 use kubidmd_lib::{
@@ -25,6 +25,7 @@ use kubidmd_lib::{
     schema::Schema,
 };
 
+use super::artifact::open_base_backup_for_recovery;
 use super::replace::{has_unloadable_content, warn_about_unfinished, Replacement};
 use super::{open_backup_file_for_restore, BackupOpenError};
 use crate::{
@@ -118,7 +119,7 @@ pub async fn restore_database(
     config: &Configuration,
     src_path: &Path,
 ) -> Result<(), OperationError> {
-    restore_and_replay_commit(config, src_path, Vec::new(), false)
+    restore_and_replay_commit(config, src_path, None, Vec::new(), false)
         .await?
         .reindex(config)
         .await
@@ -205,12 +206,16 @@ impl From<RestoreError> for OperationError {
 /// A failure leaves the database as it was. With encryption enabled, a plain backup is
 /// refused unless `allow_unencrypted` is set, see [`open_backup_file_for_restore`].
 ///
+/// `base` is the base backup of a recovery, which must be the one that the PITR manifest
+/// lists, see [`open_base_backup_for_recovery`]. None for a backup that the operator named.
+///
 /// A database whose content this version can not load is replaced by a new file, restored and
 /// reindexed before it takes its place. The replaced one is kept next to it, see
 /// [`super::replace`].
 pub(crate) async fn restore_and_replay_commit(
     config: &Configuration,
     src_path: &Path,
+    base: Option<&PitrBaseBackup>,
     records: Vec<WalEntryRecord>,
     allow_unencrypted: bool,
 ) -> Result<CommittedRestore, RestoreError> {
@@ -219,12 +224,13 @@ pub(crate) async fn restore_and_replay_commit(
     // leaves the target database as it was. An encrypted artifact is decrypted with the
     // key the configuration names; the compression then comes from its header, from the
     // file name otherwise.
-    let opened = open_backup_file_for_restore(
-        src_path,
-        backup_encryption_config(config),
-        allow_unencrypted,
-    )
-    .await
+    let encryption = backup_encryption_config(config);
+    let opened = match base {
+        Some(base) => {
+            open_base_backup_for_recovery(src_path, base, encryption, allow_unencrypted).await
+        }
+        None => open_backup_file_for_restore(src_path, encryption, allow_unencrypted).await,
+    }
     .map_err(|err| {
         error!(%err, "Unable to open backup {}", src_path.display());
         if matches!(err, BackupOpenError::NotEncrypted) {
@@ -459,7 +465,7 @@ mod tests {
 
         // Without the reindex it would.
         let config = config("not_reindexed.db");
-        let committed = restore_and_replay_commit(&config, &backup, Vec::new(), false)
+        let committed = restore_and_replay_commit(&config, &backup, None, Vec::new(), false)
             .await
             .expect("restore");
         drop(committed);

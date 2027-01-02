@@ -538,6 +538,7 @@ mod tests {
             watermark_ts: Duration::from_secs(5),
             server_version: "v".to_string(),
             server_uuid: None,
+            checksum_sha256: None,
         });
         store
             .save_manifest(&mut manifest, Duration::from_secs(20))

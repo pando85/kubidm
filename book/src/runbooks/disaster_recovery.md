@@ -43,7 +43,7 @@ unchanged, or passkeys and OAuth2 clients stop working.
    kubidmd database recover -c /etc/kubidmd/server.toml --latest --dry-run
    ```
 
-   The dry run proves that the secret opens every artifact it needs. When the primary bucket is gone too, add
+   The dry run proves that the secret opens every WAL segment it needs. When the primary bucket is gone too, add
    `--region <name>` to read a replication region's copy. When it refuses a plain backup or segment written before
    encryption was enabled, or a manifest that is [not sealed](../backup_and_restore.md#the-sealed-manifest) with the
    configured key, add `--allow-unencrypted` to the dry run and to step 4, if you trust the archive.

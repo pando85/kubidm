@@ -510,13 +510,15 @@ key_source = { File = { path = "/etc/kubidmd/backup.key.2025" } }
   every WAL segment, both also with `--region`. Two passphrases without a `key_identifier` are both called `passphrase`.
   Then all keys without an identifier are tried, and the one that opens the artifact is used.
 - **A key that is missing.** A previous key is only read when an artifact may need it. If one is missing or its options
-  are wrong, the server starts and makes its backups as usual. The start and `kubidmd configtest` log a warning. A
-  restore or recovery that needs the key fails, changes nothing, and names the keys that it tried. A scheduled
-  verification that needs it reports that it could not run, not that the backup is bad.
+  are wrong, the server starts and makes its backups as usual. The start and `kubidmd configtest` log a warning. They
+  don't ask a key endpoint. A restore or recovery that needs the key fails, changes nothing, and names the keys that it
+  tried. A scheduled verification that needs it reports that it could not run, not that the backup is bad. While a key
+  can't be read, a damaged backup looks the same as one that needs this key.
 - **What does not change.** A previous key doesn't make a plain or modified artifact acceptable, and it never opens the
   [seal of the manifest](#the-sealed-manifest).
-- **After a leak.** Who has an old secret and can write to the backup location can make a backup that opens with it. So
-  remove a key that leaked as soon as you no longer need its backups.
+- **After a leak.** Who has an old secret and can write to the backup location can make a backup that opens with it.
+  `recover` notices it, see [The Sealed Manifest](#the-sealed-manifest), but `restore`, `restore-s3` and the
+  verifications take the backup that you name. So remove a key that leaked as soon as you no longer need its backups.
 - **Older versions.** A server older than this setting ignores it, without a warning. It starts, makes its backups with
   the current key, and can only restore what that key opens.
 
@@ -923,11 +925,21 @@ after a key rotation, and notices a manifest that lost its seal.
   does for plain backups and segments: use it only for an archive you trust, such as one written by a server older than
   1.13.0-rc.2. The recovery then seals the manifest. On the host that wrote the manifest, a recovery with the previous
   key also works without the flag.
+- **The backups and segments themselves** are in the manifest with their SHA-256. `recover` refuses a base backup or
+  segment with another content, also with `--allow-unencrypted`. `--dry-run` checks the segments and a local base
+  backup. A base backup in S3 is only checked when it is downloaded for the recovery.
+- **Base backups of older versions.** Up to 1.13.0-rc.6 the manifest had no SHA-256 of base backups. Such a base backup
+  works as before if the current key opens it. If only a previous key opens it, `recover` refuses it, because somebody
+  with that key could have replaced it. If you trust it, use `--allow-unencrypted`. To avoid this, take an online backup
+  after the upgrade and before you change the key. The same applies to base backups from before you went back to an
+  older version for a while, because that version removes the SHA-256 when it writes the manifest.
 - **[Previous keys](#previous-keys) don't open the seal**, so that an old key that leaked can't decide what a recovery
-  replays. The server seals the manifest with its current key each time it changes the archive. If you recover on
+  restores. The server seals the manifest with its current key each time it changes the archive. If you recover on
   another host, and the key was changed after the server changed its archive for the last time, `recover` refuses the
   manifest. Then make the key that the server used last the current one for this recovery, and list the others as
-  previous keys.
+  previous keys. The recovery seals the manifest with that old key again. Start the server on the same host with the
+  same WAL directory and the new key as the current one: it recognises the manifest, and seals it with the new key at
+  its next change of the archive, such as an online backup.
 - **The manifest of a region** that is not authentic is never merged into the primary's. It is written again from it.
 - **After going back to a version that does not seal the manifest** (1.13.0-rc.1) and upgrading again, the server
   refuses the manifest that the older version wrote. Delete `pitr-manifest.sealed.json` from the WAL directory to accept
