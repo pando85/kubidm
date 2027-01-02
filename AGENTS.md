@@ -215,12 +215,14 @@ pull requests that change the same files wait for each other.
 
 - Multi-arch: amd64, arm64. CI builds each arch on a native runner (`ubuntu-24.04-arm` for arm64, no QEMU) in
   `reusable_container_build.yml`, then merges them into one image index
-- A pull request builds each image once per architecture, in `kanidm-image-swap.yml` (the merge queue and manual runs do
-  the same). That run has the `Build <image> Docker image` checks and runs the drop-in and upgrade tests on its own
-  amd64 images (`scripts/ci-load-test-image.sh` refuses an image built from another commit). The `kubidm` image is the
-  same build as `kubidm-tools`, so pull requests build it only once
-- Pushes to master and release tags build and publish in `docker_build_*.yml`. Change a build there and in
-  `kanidm-image-swap.yml` together: `scripts/test-container-builds.py` fails otherwise
+- `kanidm-image-swap.yml` builds each image once per architecture, for pull requests, the merge queue, manual runs and
+  pushes to master. That run has the `Build <image> Docker image` checks and runs the drop-in and upgrade tests on its
+  own amd64 images (`scripts/ci-load-test-image.sh` refuses an image built from another commit). On a push to master it
+  also publishes them as `devel`. The `kubidm` image is the same build as `kubidm-tools`, so pull requests build it only
+  once
+- Release tags build and publish in `docker_build_*.yml`, and so does the `kubidm` image on a push to master. Change a
+  build there and in `kanidm-image-swap.yml` together: `scripts/test-container-builds.py` fails otherwise
+- Don't use "Re-run all jobs" on an old master run of "Kanidm image swap": it publishes the old commit as `devel`
 - Registry: `ghcr.io/pando85` (see [Container Registry](#container-registry))
 - Build profile: `container_generic`
 - Use `CONTAINER_IMAGE_ARCH` for cross-compilation
@@ -274,6 +276,10 @@ it), and `scripts/check-builtin-acp-list.py` compares them with the stable relea
   browser jobs; the required checks still report. Docs are what `scripts/ci-docs-only.py` lists: `book/` and a few root
   `*.md`. Anything else, and every push, tag, merge group and manual run, runs everything. Never make a required check
   job depend on the `changes` job: a skipped job counts as passed
+- **Release checks** (`release_checks.yml`): the workspace with beta and nightly Rust (`rust_build_next`) and a start of
+  the release build (`run_release`). They run every week on master, by hand, and on the pull request of a release, not on
+  other pull requests and pushes. `scripts/ci-release-checks.py` recognizes a release by the version in `Cargo.toml`: not
+  `-dev`, and without a tag. They are not required checks: look at them before you merge a release
 
 Required (merge-blocking) checks, do not rename: `rust_build`, `clippy`, `python_tests`, `cargo-deny`, `helm-lint`,
 `Build kubidmd Docker image`, `Build kubidm Docker image`, `Build radius Docker image`, `compatibility-required`
@@ -282,8 +288,9 @@ Required (merge-blocking) checks, do not rename: `rust_build`, `clippy`, `python
 one after the other, plus the Debian unix package drop-in test `scripts/test-unix-drop-in.sh`) and `javascript_lint`
 (`javascript_lint.yml`: ESLint, Prettier and the guide tests; it also gates Renovate automerge of JS tooling).
 
-On pushes to master and release tags the three `Build ... Docker image` checks come from `docker_build_*.yml`, for every
-other event from `kanidm-image-swap.yml`. Their jobs there must exclude `push` only: a required check that is skipped
+On release tags the three `Build ... Docker image` checks come from `docker_build_*.yml`, for every other event from
+`kanidm-image-swap.yml`. The one exception is `Build kubidm Docker image` on a push to master, which comes from
+`docker_build_kubidm.yml`: only that job in `kanidm-image-swap.yml` may exclude `push`. A required check that is skipped
 counts as passed (`scripts/test-container-builds.py` checks it). Nothing is published except on a push.
 
 `scripts/test-kanidm-two-nodes.sh` runs in the image swap job. It migrates two replicating servers of the latest Kanidm
