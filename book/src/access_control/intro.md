@@ -50,7 +50,8 @@ built-in profiles can grant the same right: restrict all of them. For example, b
 If a profile that lets somebody read needs a re-authenticated session, the admin pages of the web interface offer to
 unlock: above the lists of people, groups, OAuth2 clients and SCIM targets, and on the page for a record that isn't
 there. The offer depends on the profiles only, so it doesn't say whether there is more to see. It can also show if there
-is nothing more.
+is nothing more. Sessions that can't be unlocked get no offer, such as those of people who signed in with an external
+identity provider.
 
 ### Manage the Conditions with the CLI
 

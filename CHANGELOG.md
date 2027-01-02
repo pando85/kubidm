@@ -175,8 +175,9 @@ already has is still accepted.
   an alert on 503 no longer covers this. The new metric `kubidm_replication_peers_rejected` counts such suppliers: **add
   the alert `KubidmSupplierRejected`**, and find out which server is outdated before you refresh one, see
   [This Node Refuses a Supplier](https://pando85.github.io/kubidm/master/runbooks/replication.html#this-node-refuses-a-supplier)
-- Web interface: after unlocking, you only get back to a page of this server. With a prepared link, another site could
-  send you to an address of its own after you confirmed that it is you. It got no credentials and no session
+- Web interface: after unlocking, you only get back to a page of this server that offers to unlock. With a prepared
+  link, another site could send you to an address of its own after you confirmed that it is you, or sign you out. It got
+  no credentials and no session. If you come from a list, it now keeps your search
 
 ## [v1.13.0-rc.6] - 2026-12-31
 
