@@ -50,6 +50,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Web interface: the admin pages no longer offer to unlock in a session that can never be unlocked, for example after
   signing in with an external identity provider. The button led to an error. They now say that the session is read only
 - Web interface: the arrow of a list with choices no longer covers a long choice on a narrow screen
+- Web interface: on a phone the small crab in the corner no longer covers buttons, links and fields, such as "Remove" on
+  the credentials page
 
 ## [v1.13.0-rc.7] - 2027-01-02
 

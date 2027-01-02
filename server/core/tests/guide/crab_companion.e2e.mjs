@@ -176,6 +176,71 @@ test("The resting crab is not placed again while the page scrolls", async ({ pag
     expect(result).toEqual({ writes: 0, isFree: true, scrolled: true });
 });
 
+/** Runs in the page: scrolls through all of it, and says what can be used and lies under the resting crab. */
+const underRest = async () => {
+    const covered = new Set();
+    const look = (where) => {
+        const crab = document.querySelector(".crab-rest").getBoundingClientRect();
+        if (!crab.width || crab.top < 0 || crab.bottom > innerHeight + 1) covered.add(`${where}: no crab in view`);
+        for (const one of document.querySelectorAll("a, button, input, select, textarea, summary")) {
+            if (one.closest(".crab-mate, .crab-rest, .visually-hidden")) continue;
+            const r = one.getBoundingClientRect();
+            const across = Math.min(r.right, crab.right) - Math.max(r.left, crab.left);
+            const along = Math.min(r.bottom, crab.bottom) - Math.max(r.top, crab.top);
+            if (r.width && r.height && across > 1 && along > 1) {
+                covered.add(`${where}: ${one.textContent.trim() || one.id || one.tagName}`);
+            }
+        }
+    };
+    const end = () => document.documentElement.scrollHeight - innerHeight;
+    for (let top = 0; ; top += 30) {
+        scrollTo({ top, behavior: "instant" });
+        for (let frame = 0; frame < 3; frame += 1) await new Promise(requestAnimationFrame);
+        look(top < end() ? "on the way" : "at the end");
+        if (top >= end()) return [...covered];
+    }
+};
+
+test("On a phone the resting crab is on nothing that can be used", async ({ page, request, browser, browserName }) => {
+    test.setTimeout(420_000);
+    const { idmAdmin, username } = await visitor(page, request, browserName, "corner");
+    const check = async (one, where) => {
+        await settled(one, /^(talking|waiting|resting)$/);
+        await one.keyboard.press("Escape");
+        for (const size of ["100%", "200%"]) {
+            await one.evaluate((value) => (document.documentElement.style.fontSize = value), size);
+            await settled(one, /^resting$/);
+            expect.soft(await one.evaluate(underRest), `${where}, letters at ${size}`).toEqual([]);
+        }
+    };
+    await page.setViewportSize(SIZES.phone);
+    for (const path of ["/ui/profile", CREDENTIALS, "/ui/radius", "/ui/enrol"]) {
+        await open(page, path);
+        await check(page, path);
+    }
+    await open(page, CREDENTIALS);
+    await settled(page);
+    await page.getByRole("button", { name: "Add SSH key", exact: true }).click();
+    await ready(page.locator("#key-title"));
+    await check(page, "a step");
+
+    const { token } = await idmAdmin.get(`/v1/person/${username}/_credential/_update_intent`);
+    const baseURL = new URL(page.url()).origin;
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, baseURL, viewport: SIZES.phone });
+    await keepCookies(context, browserName);
+    const other = await context.newPage();
+    await other.goto(`/ui/reset?token=${token}`);
+    await check(other, "a reset link");
+    await context.close();
+
+    // The other pages do not have it.
+    for (const path of ["/ui/apps", "/ui/access"]) {
+        await page.goto(path);
+        await expect(page.locator("main"), path).toBeVisible();
+        await expect(rest(page), path).toHaveCount(0);
+    }
+});
+
 test("Got it, the small crab, Escape and a click beside it", async ({ page, request, browserName }) => {
     await visitor(page, request, browserName, "people");
     await open(page, CREDENTIALS);

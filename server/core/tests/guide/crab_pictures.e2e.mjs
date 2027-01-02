@@ -45,6 +45,8 @@ for (const size of ["phone", "desktop"]) {
             if (await mate(page).isVisible()) await button(page, "Got it").click();
             await settled(page, /^(resting|waiting)$/);
             await picture("resting");
+            await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }));
+            await picture("resting-end");
             await open(page, CREDENTIALS, { seen: { "first-passkey": 3 } });
             await settled(page, /^waiting$/);
             await picture("title");
