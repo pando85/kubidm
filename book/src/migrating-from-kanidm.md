@@ -349,19 +349,18 @@ kanidm-unix status
 
 ### Changed
 
-| Area             | Change                                                                                                                                                            |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Images           | Published on GHCR (`ghcr.io/pando85/...`), not Docker Hub                                                                                                         |
-| Names            | Native names are `kubidmd`, `kubidm`, `KUBIDM_*`, `/etc/kubidm`; legacy names are aliases                                                                         |
-| Environment      | When both `KUBIDM_X` and `KANIDM_X` are set, `KUBIDM_X` wins                                                                                                      |
-| Python SDK       | The package is `kubidm`; `import kanidm` is a compatibility shim                                                                                                  |
-| Versioning       | `MAJOR.MINOR` follows the upstream storage series, `PATCH` is Kubidm's own                                                                                        |
-| Built-in entries | Kubidm adds its own built-in groups and access controls (for example, approval admins)                                                                            |
-| Memberships      | People join `idm_people_self_display_name_write` (upstream 1.13 migration)                                                                                        |
-| Wrong access     | The first start corrects memberships that Kanidm left wrong, and logs who is affected                                                                             |
-| Password length  | A `password-minimum-length` below 15 can take effect, see [Account Policy](accounts/account_policy.md#setting-minimum-password-length)                            |
-| Outside login    | An upstream `OAuth2Client` provider that returns its issuer (`iss`) is refused, see [OAuth2 Federation](integrations/oauth2_federation.md#changes-during-a-login) |
-| Web UI           | Kubidm branding                                                                                                                                                   |
+| Area             | Change                                                                                                                                 |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Images           | Published on GHCR (`ghcr.io/pando85/...`), not Docker Hub                                                                              |
+| Names            | Native names are `kubidmd`, `kubidm`, `KUBIDM_*`, `/etc/kubidm`; legacy names are aliases                                              |
+| Environment      | When both `KUBIDM_X` and `KANIDM_X` are set, `KUBIDM_X` wins                                                                           |
+| Python SDK       | The package is `kubidm`; `import kanidm` is a compatibility shim                                                                       |
+| Versioning       | `MAJOR.MINOR` follows the upstream storage series, `PATCH` is Kubidm's own                                                             |
+| Built-in entries | Kubidm adds its own built-in groups and access controls (for example, approval admins)                                                 |
+| Memberships      | People join `idm_people_self_display_name_write` (upstream 1.13 migration)                                                             |
+| Wrong access     | The first start corrects memberships that Kanidm left wrong, and logs who is affected                                                  |
+| Password length  | A `password-minimum-length` below 15 can take effect, see [Account Policy](accounts/account_policy.md#setting-minimum-password-length) |
+| Web UI           | Kubidm branding                                                                                                                        |
 
 The legacy names are supported permanently. You do not need to rename anything.
 

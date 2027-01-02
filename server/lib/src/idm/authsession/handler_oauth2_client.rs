@@ -165,6 +165,59 @@ impl CredHandlerOAuth2Client {
                 .is_some_and(|user| link.user_sub == user.user_sub && link.cred_id == user.cred_id)
     }
 
+    /// Kubidm: whether the answer comes from another one of `providers`. The handler doesn't know
+    /// the others, so whoever calls [`Self::validate`] has to ask this first.
+    ///
+    /// This is for a provider without an issuer, which is an upstream `OAuth2Client` entry: it can't
+    /// have one. With an issuer, `validate` compares it. Without, an unknown `iss` proves nothing, and
+    /// the sign-in has to go on working after a migration. So only an answer that is clearly from
+    /// another provider counts.
+    pub(super) fn is_answer_of_another<'a>(
+        &self,
+        cred: &AuthCredential,
+        mut providers: impl Iterator<Item = &'a OAuth2ClientProvider>,
+    ) -> bool {
+        let AuthCredential::OAuth2AuthorisationResponse {
+            state,
+            iss: Some(iss),
+            ..
+        } = cred
+        else {
+            return false;
+        };
+        // Without our state, `validate` refuses it anyway.
+        if self.issuer.is_some() || !self.is_our_state(state.as_deref()) {
+            return false;
+        }
+
+        // Two providers can be on one host, such as two realms. Then we can't tell them apart.
+        // The issuer itself has the origin of the issuer, so the origin is enough to compare.
+        let other = Url::parse(iss)
+            .map(|iss| iss.origin())
+            .ok()
+            .filter(|origin| *origin != self.authorisation_endpoint.origin())
+            .and_then(|origin| {
+                providers.find(|provider| {
+                    provider.uuid != self.provider_id
+                        && (provider.authorisation_endpoint.origin() == origin
+                            || provider
+                                .issuer
+                                .as_ref()
+                                .is_some_and(|issuer| issuer.origin() == origin))
+                })
+            });
+
+        // `?`: this is text from outside, so a line break in it stays one line in the log.
+        let iss: String = iss.chars().take(256).collect();
+        if let Some(other) = other {
+            error!(provider = %self.provider_name, other = %other.name, ?iss, "the authorisation response is from another provider, refusing to proceed");
+            true
+        } else {
+            warn!(provider = %self.provider_name, ?iss, "the authorisation response names an issuer, but this provider has no oauth2_issuer to compare it with. Only an oauth2_federation can have one: add the provider as a federation to have this checked");
+            false
+        }
+    }
+
     /// Kubidm: the subject that the provider has to name, if it is known.
     fn user_sub(&self) -> Option<&str> {
         self.user.as_ref().map(|user| user.user_sub.as_str())
@@ -280,23 +333,10 @@ impl CredHandlerOAuth2Client {
 
         // Kubidm: all providers send people back to the same address. If the answer says which one
         // it comes from (RFC 9207), it must be this one: another provider could have sent the person
-        // on, to get the code of this one. If we don't know our issuer, we can't tell, so refuse.
-        if let Some(iss) = iss {
-            let is_ours = match &self.issuer {
-                Some(issuer) => {
-                    let is_ours =
-                        iss.trim_end_matches('/') == issuer.as_str().trim_end_matches('/');
-                    if !is_ours {
-                        error!(provider = %self.provider_name, "the authorisation response is from a different issuer, refusing to proceed");
-                    }
-                    is_ours
-                }
-                None => {
-                    error!(provider = %self.provider_name, "the authorisation response names an issuer, but this provider has none to compare it with, refusing to proceed. Set oauth2_issuer. Only an oauth2_federation can have it: if this is an oauth2_client, add the provider as a federation instead");
-                    false
-                }
-            };
-            if !is_ours {
+        // on, to get the code of this one. Without an issuer, see `is_answer_of_another`.
+        if let (Some(iss), Some(issuer)) = (iss, &self.issuer) {
+            if iss.trim_end_matches('/') != issuer.as_str().trim_end_matches('/') {
+                error!(provider = %self.provider_name, "the authorisation response is from a different issuer, refusing to proceed");
                 return (
                     SessionState::Finished,
                     CredState::Denied(BAD_OAUTH2_ISSUER_MSG),
@@ -742,6 +782,16 @@ impl ProviderSignIn {
         }
     }
 
+    /// Whether the answer comes from another one of `providers`. Ask this before
+    /// [`Self::validate`].
+    pub(crate) fn is_answer_of_another<'a>(
+        &self,
+        cred: &AuthCredential,
+        providers: impl Iterator<Item = &'a OAuth2ClientProvider>,
+    ) -> bool {
+        self.handler.is_answer_of_another(cred, providers)
+    }
+
     pub(crate) fn validate(
         &mut self,
         cred: &AuthCredential,
@@ -786,14 +836,17 @@ mod tests {
     }
 
     fn handler(issuer: Option<&str>) -> CredHandlerOAuth2Client {
-        let provider = provider(issuer);
+        handler_of(&provider(issuer))
+    }
+
+    fn handler_of(provider: &OAuth2ClientProvider) -> CredHandlerOAuth2Client {
         let cred = OAuth2AccountCredential {
             provider: provider.uuid,
             cred_id: Uuid::new_v4(),
             user_id: "user".to_string(),
             user_sub: USER_SUB.to_string(),
         };
-        CredHandlerOAuth2Client::new(&provider, &cred)
+        CredHandlerOAuth2Client::new(provider, &cred)
     }
 
     /// An active response for our client and subject, with every optional claim valid.
@@ -912,6 +965,9 @@ mod tests {
             // Most providers don't send it.
             (Some(ISSUER), None),
             (None, None),
+            // There is nothing to compare it with here, see the next test.
+            (None, Some(ISSUER)),
+            (None, Some("")),
         ] {
             let mut handler = handler(configured);
             let answer = code(&handler.csrf_state, sent);
@@ -928,10 +984,6 @@ mod tests {
             (Some(ISSUER), "https://evil.example.com"),
             (Some(ISSUER), "https://idp.example.com"),
             (Some(ISSUER), ""),
-            // Without an issuer there is nothing to compare it with. It can be an honest provider
-            // that answers for a bad one.
-            (None, ISSUER),
-            (None, ""),
         ] {
             let mut handler = handler(configured);
             let answer = code(&handler.csrf_state, Some(sent));
@@ -958,6 +1010,72 @@ mod tests {
                 "{sent:?} must be denied for {configured:?}"
             );
         }
+    }
+
+    /// An upstream `OAuth2Client` has no issuer. Only an answer that is clearly from another provider is
+    /// refused, with a username and with the button.
+    #[test]
+    fn test_oauth2_client_answer_of_another_provider() {
+        // All of it is on https://idp.example.com.
+        let own = provider(None);
+        let same_host = provider(Some("https://idp.example.com/realms/other"));
+        let mut other = OAuth2ClientProvider::new_test(
+            "other_client_id",
+            "https://login.example.org",
+            ["openid"],
+            "https://login.example.org/introspect",
+        );
+        other.issuer = Some(Url::parse("https://accounts.example.org/main").expect("url"));
+        let all = [own.clone(), same_host, other];
+
+        let with_username = handler_of(&own);
+        let with_button = ProviderSignIn::new(&own);
+        let check = |sent: Option<&str>, providers: &[OAuth2ClientProvider]| {
+            let answer = code(&with_username.csrf_state, sent);
+            let is_other = with_username.is_answer_of_another(&answer, providers.iter());
+            let answer = code(&with_button.handler.csrf_state, sent);
+            assert_eq!(
+                with_button.is_answer_of_another(&answer, providers.iter()),
+                is_other,
+                "{sent:?}"
+            );
+            is_other
+        };
+
+        for sent in [
+            "https://accounts.example.org/main",
+            "https://accounts.example.org/main/",
+            "https://accounts.example.org/another",
+            "https://login.example.org",
+            "https://LOGIN.example.org:443/",
+        ] {
+            assert!(check(Some(sent), &all), "{sent}");
+            // It is unknown if there is no other provider.
+            assert!(!check(Some(sent), &all[..1]), "{sent}");
+        }
+        for sent in [
+            None,
+            // Its own host, also if another provider is there too.
+            Some(ISSUER),
+            Some("https://idp.example.com/realms/other"),
+            // Nobody knows these.
+            Some("https://unknown.example.net"),
+            Some("https://login.example.org:8443"),
+            Some("http://login.example.org"),
+            Some("https://login.example.org.example.net"),
+            Some("not an address"),
+            Some(""),
+        ] {
+            assert!(!check(sent, &all), "{sent:?}");
+        }
+
+        // These are for `validate`, which refuses both.
+        let sent = Some("https://login.example.org");
+        let not_ours = code("other", sent);
+        assert!(!with_username.is_answer_of_another(&not_ours, all.iter()));
+        let with_issuer = handler(Some(ISSUER));
+        let answer = code(&with_issuer.csrf_state, sent);
+        assert!(!with_issuer.is_answer_of_another(&answer, all.iter()));
     }
 
     /// An error of the provider ends the login, and only says so with our state.

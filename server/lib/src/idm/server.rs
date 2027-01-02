@@ -1747,7 +1747,7 @@ impl IdmServerAuthTransaction<'_> {
 
                 // Kubidm: a federation login continues after a round trip through the
                 // IdP. Deny it if the federation was deleted, or the account expired or
-                // was unlinked, in the meantime.
+                // was unlinked, in the meantime, or if another IdP answers.
                 let oauth2_trust_revoked = match auth_session.oauth2_trust_provider() {
                     Some(provider_id) => {
                         let provider_loaded =
@@ -1767,7 +1767,14 @@ impl IdmServerAuthTransaction<'_> {
                                 warn!(?err, %account_uuid, "unable to reload the login account");
                             })
                             .ok();
-                        auth_session.oauth2_trust_revalidate(provider_loaded, current.as_ref(), ct)
+                        auth_session
+                            .oauth2_trust_revalidate(provider_loaded, current.as_ref(), ct)
+                            .or_else(|| {
+                                auth_session.oauth2_answer_of_another(
+                                    &creds.cred,
+                                    self.oauth2_client_providers.values(),
+                                )
+                            })
                     }
                     None => None,
                 };

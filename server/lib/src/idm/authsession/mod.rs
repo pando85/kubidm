@@ -64,7 +64,7 @@ const BAD_OAUTH2_ID_TOKEN_MSG: &str = "invalid oauth2 id token";
 // Kubidm: the federation was deleted (or became invalid) during the login.
 pub(crate) const BAD_OAUTH2_PROVIDER_MSG: &str = "oauth2 provider is no longer available";
 // Kubidm: the answer came from another federation than the one that was asked.
-const BAD_OAUTH2_ISSUER_MSG: &str = "oauth2 answer of a different provider";
+pub(crate) const BAD_OAUTH2_ISSUER_MSG: &str = "oauth2 answer of a different provider";
 // Kubidm: the federation sent the person back with an error.
 const OAUTH2_REFUSED_MSG: &str = "oauth2 provider refused the login";
 // Kubidm: the account's link to the federation was removed or changed during the login.
@@ -1903,6 +1903,21 @@ impl AuthSession {
             Some(link) if handler.is_same_link(link) => None,
             _ => Some(BAD_OAUTH2_LINK_MSG),
         }
+    }
+
+    /// Kubidm: why the login must be denied if the answer comes from another one of `providers`.
+    /// Like [`Self::oauth2_trust_revalidate`], this is asked before each step.
+    pub(crate) fn oauth2_answer_of_another<'b>(
+        &self,
+        cred: &AuthCredential,
+        providers: impl Iterator<Item = &'b OAuth2ClientProvider>,
+    ) -> Option<&'static str> {
+        let AuthSessionState::InProgress(CredHandler::OAuth2Trust { handler }) = &self.state else {
+            return None;
+        };
+        handler
+            .is_answer_of_another(cred, providers)
+            .then_some(BAD_OAUTH2_ISSUER_MSG)
     }
 
     /// End the session, defaulting to a denied.

@@ -90,9 +90,13 @@ began:
 The `state` returned by the IdP must be the one Kubidm sent, and the `id_token` must carry the `nonce` of the login
 session and the federation's client id as audience. If the IdP also returns its issuer (`iss`,
 [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), it must be the configured `oauth2_issuer` (a trailing `/` is
-ignored). Otherwise the login is denied. It is also denied if the IdP returns its issuer and the provider has no
-`oauth2_issuer`. A federation always has one. An upstream `OAuth2Client` provider can't have one: add that IdP as a
-federation instead. Many IdPs don't return their issuer, see [Security considerations](#security-considerations).
+ignored). Otherwise the login is denied. Many IdPs don't return their issuer, see
+[Security considerations](#security-considerations).
+
+A federation always has an `oauth2_issuer`. An upstream `OAuth2Client` provider can't have one. Its login is denied only
+if the returned issuer belongs to another one of your IdPs: it has the scheme, host and port of that IdP's issuer or
+authorisation endpoint, and not those of the provider's own authorisation endpoint. Any other issuer is accepted, with a
+warning in the log. Add the IdP as a federation to have its issuer checked exactly.
 
 ### Invalid federations
 
@@ -142,8 +146,9 @@ administrator account.
   an IdP can send somebody who wants to log in with it on to another one of your IdPs, where they may be logged in
   already, and get hold of the answer that was meant for Kubidm. With it, it can log in as the account that is linked
   there. Kubidm notices this if that other IdP returns its issuer (`iss`, see
-  [Changes during a login](#changes-during-a-login)). If it doesn't, nothing stops it. Only add IdPs that you trust with
-  all linked accounts.
+  [Changes during a login](#changes-during-a-login)). If it doesn't, nothing stops it. If the bad IdP is an upstream
+  `OAuth2Client` provider, two more cases are not noticed: the returned issuer is on a host that Kubidm doesn't know
+  from your other IdPs, or both IdPs are on the same host. Only add IdPs that you trust with all linked accounts.
 
 ## Managing federations
 

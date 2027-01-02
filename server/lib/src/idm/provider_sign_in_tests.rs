@@ -55,6 +55,10 @@ fn provider_entry(uuid: Uuid, name: &str, display_name: Option<&str>) -> EntryIn
 }
 
 fn person(uuid: Uuid, name: &str, subject: &str) -> EntryInitNew {
+    person_of(PROVIDER, uuid, name, subject)
+}
+
+fn person_of(provider: Uuid, uuid: Uuid, name: &str, subject: &str) -> EntryInitNew {
     entry_init!(
         (Attribute::Class, EntryClass::Object.to_value()),
         (Attribute::Class, EntryClass::Account.to_value()),
@@ -63,7 +67,7 @@ fn person(uuid: Uuid, name: &str, subject: &str) -> EntryInitNew {
         (Attribute::Uuid, Value::Uuid(uuid)),
         (Attribute::Name, Value::new_iname(name)),
         (Attribute::DisplayName, Value::new_utf8s(name)),
-        (Attribute::OAuth2AccountProvider, Value::Refer(PROVIDER)),
+        (Attribute::OAuth2AccountProvider, Value::Refer(provider)),
         (Attribute::OAuth2AccountUniqueUserId, Value::new_utf8s(name)),
         (
             Attribute::OAuth2AccountUniqueUserSub,
@@ -532,6 +536,88 @@ async fn test_provider_sign_in_needs_display_name(
         failure(idms_audit).reason.as_deref(),
         Some(BAD_OAUTH2_PROVIDER_MSG)
     );
+}
+
+/// An upstream `OAuth2Client` has no issuer, and can't get one. People go on signing in
+/// through it with their username, also if it names its issuer. Only the answer of another provider
+/// is refused.
+#[idm_test(audit = 1)]
+async fn test_upstream_provider_without_issuer(
+    idms: &IdmServer,
+    idms_delayed: &mut IdmServerDelayed,
+    idms_audit: &mut IdmServerAudit,
+) {
+    const OLD_PROVIDER: Uuid = uuid!("5b0a4d4e-3f6f-4f0c-9f55-6a2f0b8f3c13");
+    provider_and_anna(idms).await;
+    let old_provider = entry_init!(
+        (Attribute::Class, EntryClass::Object.to_value()),
+        (Attribute::Class, EntryClass::OAuth2Client.to_value()),
+        (Attribute::Uuid, Value::Uuid(OLD_PROVIDER)),
+        (Attribute::Name, Value::new_iname("old_idp")),
+        (Attribute::OAuth2ClientId, Value::new_utf8s("client_id")),
+        (Attribute::OAuth2ClientSecret, Value::new_utf8s("secret")),
+        (
+            Attribute::OAuth2AuthorisationEndpoint,
+            url("https://old.example.com/authorise")
+        ),
+        (
+            Attribute::OAuth2TokenEndpoint,
+            url("https://old.example.com/token")
+        ),
+        (
+            Attribute::OAuth2TokenIntrospectEndpoint,
+            url("https://old.example.com/introspect")
+        ),
+        (
+            Attribute::OAuth2RequestScopes,
+            Value::new_oauthscope("openid").expect("scope")
+        )
+    );
+    create(idms, vec![old_provider]).await;
+    create(idms, vec![person_of(OLD_PROVIDER, BEN, "ben", SUBJECT)]).await;
+
+    for (iss, is_refused) in [
+        (None, false),
+        (Some("https://old.example.com/main"), false),
+        (Some("https://unknown.example.com"), false),
+        // The issuer of the other provider.
+        (Some("https://idp.example.com"), true),
+    ] {
+        let AuthResult { sessionid, .. } = step(idms, AuthEventStep::named_init("ben"), NOW)
+            .await
+            .expect("username");
+        let begin = AuthEventStep::begin_mech(sessionid, AuthMech::OAuth2Trust);
+        let state = step(idms, begin, NOW).await.expect("method").state;
+        let AuthState::External(AuthExternal::OAuth2AuthorisationRequest { request, .. }) = state
+        else {
+            panic!("not sent to the provider: {state:?}");
+        };
+        let cred = AuthCredential::OAuth2AuthorisationResponse {
+            code: "code".to_string(),
+            state: request.state,
+            iss: iss.map(str::to_string),
+        };
+        let state = answer(idms, sessionid, cred, NOW).await.expect("code");
+        if is_refused {
+            assert_denied(&state, BAD_OAUTH2_ISSUER_MSG);
+            let event = failure(idms_audit);
+            assert_eq!(event.reason.as_deref(), Some(BAD_OAUTH2_ISSUER_MSG));
+            assert_eq!(event.actor.expect("actor").uuid, BEN);
+            continue;
+        }
+
+        answer(idms, sessionid, access_token(), NOW)
+            .await
+            .expect("access token");
+        let state = answer(idms, sessionid, introspection(SUBJECT), NOW)
+            .await
+            .expect("introspection");
+        assert!(matches!(state, AuthState::Success(..)), "{iss:?} {state:?}");
+        let Ok(DelayedAction::AuthSessionRecord(record)) = idms_delayed.try_recv() else {
+            panic!("no session");
+        };
+        assert_eq!(record.target_uuid, BEN);
+    }
 }
 
 fn test_provider() -> OAuth2ClientProvider {

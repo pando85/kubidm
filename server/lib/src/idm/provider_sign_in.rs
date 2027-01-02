@@ -23,7 +23,8 @@ use crate::{
         authentication::{AuthCredential, AuthState},
         authsession::{
             AuthSession, AuthSessionData, ProviderSignIn, ProviderSignInStep, VerifiedSubject,
-            BAD_OAUTH2_LINK_MSG, BAD_OAUTH2_PROVIDER_MSG, HIGH_PRIVILEGE_OAUTH2_TRUST_MSG,
+            BAD_OAUTH2_ISSUER_MSG, BAD_OAUTH2_LINK_MSG, BAD_OAUTH2_PROVIDER_MSG,
+            HIGH_PRIVILEGE_OAUTH2_TRUST_MSG,
         },
         event::{AuthEventStepInitProvider, AuthResult},
         server::IdmServerAuthTransaction,
@@ -246,6 +247,21 @@ impl IdmServerAuthTransaction<'_> {
                 &client_auth_info.source,
             );
             return denied(BAD_OAUTH2_PROVIDER_MSG);
+        }
+
+        // Only a provider without an issuer needs this, and today none of them can have a button.
+        if pending
+            .sign_in
+            .is_answer_of_another(cred, self.oauth2_client_providers.values())
+        {
+            self.audit_provider_failure(
+                &pending.sign_in,
+                BAD_OAUTH2_ISSUER_MSG,
+                None,
+                ct,
+                &client_auth_info.source,
+            );
+            return denied(BAD_OAUTH2_ISSUER_MSG);
         }
 
         match pending.sign_in.validate(cred, ct) {

@@ -48,11 +48,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Changed
 
-- **Sign-in through an outside identity provider: if the answer names an issuer (`iss`) and the provider has no
-  `oauth2_issuer`, the sign-in is now refused.** Before, the name was not checked, so a bad provider could pass off the
-  answer of another one as its own, and sign in as somebody else. Providers of Kubidm always have an `oauth2_issuer`.
-  Only an `OAuth2Client` entry of Kanidm has none, and it can't get one: add that provider with
-  `kubidm system federation create`, and link the people again. See
+- Sign-in through an outside identity provider: if the answer names an issuer (`iss`) of another one of your providers,
+  the sign-in is now refused, also for an `OAuth2Client` provider that was set up in Kanidm. Such a provider can't have
+  an `oauth2_issuer` to compare the name with, and before, it was not checked. So a bad provider could pass off the
+  answer of another one as its own, and sign in as somebody else. Providers from Kanidm go on working, and you don't
+  have to change them. See
   [Changes during a login](https://pando85.github.io/kubidm/master/integrations/oauth2_federation.html#changes-during-a-login)
 - Login page: a page of another website can no longer begin a sign-in in your browser, neither with a button nor with a
   username. Another host below your domain counts as another website too. Links to the login page still work
@@ -66,8 +66,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Sign-in through an outside identity provider: an application that waits for the sign-in is opened afterwards. Before,
   the browser forgot it on the way, and the page with your applications came up
 - Sign-in through an outside identity provider: if the provider refuses, or the sign-in is over when you come back, the
-  page says so and offers to start again. Before, it was a general error. An answer that names another issuer (`iss`) is
-  now refused
+  page says so and offers to start again. Before, it was a general error. An answer that names another issuer (`iss`)
+  than the `oauth2_issuer` of the provider is now refused
 - Backups to S3: an `endpoint` that has a path but no `/` at the end, such as `https://example.com/storage/v1/s3`, now
   works. Before, the name of the bucket was added without a `/` in between. This comes with an update of the AWS SDK
 - Web interface: the admin pages no longer offer to unlock in a session that can never be unlocked, for example after
