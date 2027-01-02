@@ -15,7 +15,7 @@ use std::io::Read;
 use std::path::Path;
 
 use kubidm_proto::{
-    backup::{BackupCompression, BackupEncryptionConfig, PitrBaseBackup},
+    backup::{BackupCompression, BackupEncryptionConfig},
     internal::{ConsistencyError, OperationError},
 };
 use kubidmd_lib::{
@@ -25,7 +25,7 @@ use kubidmd_lib::{
     schema::Schema,
 };
 
-use super::artifact::open_base_backup_for_recovery;
+use super::artifact::{open_base_backup_for_recovery, ListedBase};
 use super::replace::{has_unloadable_content, warn_about_unfinished, Replacement};
 use super::{open_backup_file_for_restore, BackupOpenError};
 use crate::{
@@ -215,7 +215,7 @@ impl From<RestoreError> for OperationError {
 pub(crate) async fn restore_and_replay_commit(
     config: &Configuration,
     src_path: &Path,
-    base: Option<&PitrBaseBackup>,
+    base: Option<ListedBase<'_>>,
     records: Vec<WalEntryRecord>,
     allow_unencrypted: bool,
 ) -> Result<CommittedRestore, RestoreError> {

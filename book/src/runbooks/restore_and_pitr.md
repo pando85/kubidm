@@ -95,8 +95,11 @@ database file with the backup directory and the WAL directory still in place. Fo
    `segment <name> is not encrypted although backup
    encryption is enabled`. When you trust where the artifact comes
    from, run the same command again with `--allow-unencrypted`. The same flag accepts an archive whose manifest is
-   [not sealed](../backup_and_restore.md#the-sealed-manifest) with the configured key, and a base backup that only a
-   previous key opens and that an older version made.
+   [not sealed](../backup_and_restore.md#the-sealed-manifest) with the configured key.
+
+   `recover` also refuses a base backup that only a previous key opens, if the manifest `has no checksum` of it because
+   an older version made it. Somebody with that key could have replaced it. If you know that nobody did, add
+   `--allow-previous-key-base`.
 
    When the error says that a backup of the database is running, wait for it to end and run the command again.
 

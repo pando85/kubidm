@@ -41,7 +41,9 @@ use kubidmd_core::{
     },
     audit_restore,
     backup::{
-        pitr::{pitr_list_server_core, pitr_recover_server_core, RecoveryTargetSpec},
+        pitr::{
+            pitr_list_server_core, pitr_recover_server_core, RecoveryAllow, RecoveryTargetSpec,
+        },
         previous_key_problems,
     },
     backup_server_core, cert_generate_core,
@@ -2100,7 +2102,10 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
                 &target,
                 ropt.dry_run,
                 ropt.region.as_deref(),
-                ropt.allow_unencrypted,
+                RecoveryAllow {
+                    unencrypted: ropt.allow_unencrypted,
+                    previous_key_base: ropt.allow_previous_key_base,
+                },
             )
             .await;
             if !ropt.dry_run {
@@ -2458,6 +2463,24 @@ mod tests {
             database(&["verify-s3", "--key", key, "--level", "quick"]).err(),
             Some(clap::error::ErrorKind::InvalidValue)
         );
+    }
+
+    /// Each flag allows its own artifacts only.
+    #[test]
+    fn recover_allows_nothing_by_default() {
+        for (flags, unencrypted, previous_key_base) in [
+            (&[][..], false, false),
+            (&["--allow-unencrypted"][..], true, false),
+            (&["--allow-previous-key-base"][..], false, true),
+        ] {
+            match database(&[&["recover", "--latest"][..], flags].concat()) {
+                Ok(DbCommands::Recover(opt)) => assert_eq!(
+                    (opt.allow_unencrypted, opt.allow_previous_key_base),
+                    (unencrypted, previous_key_base)
+                ),
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     #[test]

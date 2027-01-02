@@ -26,7 +26,7 @@ use super::offline::{adopt_handed_over_bases, read_handed_over_bases};
 use super::settings::BaseLocation;
 use super::store::{PitrStore, SegmentKeys};
 use super::{blocking, PitrError, PitrLocation, PitrSettings};
-use crate::backup::artifact::check_listed_base;
+use crate::backup::artifact::{check_listed_base, ListedBase};
 use crate::backup::cli::RestoreStatus;
 use crate::backup::encryption::{is_encrypted_artifact, read_encryption_header, MAX_HEADER_LEN};
 use crate::backup::restore::{RestoreError, RestoreOutcome};
@@ -51,6 +51,26 @@ impl fmt::Display for RecoveryTargetSpec {
             RecoveryTargetSpec::Latest => write!(f, "latest"),
         }
     }
+}
+
+/// What the operator lets `recover` use although the current backup encryption key does not
+/// vouch for it. A base backup or segment with another checksum than the listed one is always
+/// refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoveryAllow {
+    /// A plain base backup or segment, and a manifest that is not sealed with that key.
+    pub unencrypted: bool,
+    /// A base backup that only a previous key opens and that the manifest has no checksum of.
+    /// The manifest itself still has to be authentic.
+    pub previous_key_base: bool,
+}
+
+impl RecoveryAllow {
+    /// What a recovery allows unless the operator says otherwise.
+    pub const NOTHING: Self = Self {
+        unencrypted: false,
+        previous_key_base: false,
+    };
 }
 
 /// The CID timestamp a target resolves to against a manifest.
@@ -628,10 +648,10 @@ pub async fn pitr_list_server_core(config: &Configuration, region: Option<&str>)
                 base.timestamp,
                 format_ts_rfc3339(base.watermark_ts),
                 base.server_version,
-                if is_encrypted_backup_name(&base.key) {
-                    "  (encrypted)"
-                } else {
-                    ""
+                match (is_encrypted_backup_name(&base.key), &base.checksum_sha256) {
+                    (true, Some(_)) => "  (encrypted)",
+                    (true, None) => "  (encrypted, no checksum)",
+                    (false, _) => "",
                 },
                 if base.server_version != env!("KUBIDM_PKG_SERIES") {
                     "  (another version, not restorable by this one)"
@@ -1040,6 +1060,15 @@ fn print_plan(
     );
 }
 
+/// Whether the recovery may refuse `base` for having no checksum, see
+/// [`BackupOpenError::PreviousKeyWithoutChecksum`]. Only decrypting it tells which key opens it.
+fn may_need_previous_key_base(base: &PitrBaseBackup, encryption: &BackupEncryptionConfig) -> bool {
+    encryption.enabled
+        && !encryption.previous_keys.is_empty()
+        && base.checksum_sha256.is_none()
+        && is_encrypted_backup_name(&base.key)
+}
+
 /// `ts` as a CID that `--target-cid` accepts (`<nanoseconds>-<server uuid>`), on the
 /// server the archive belongs to.
 pub fn target_cid(manifest: &PitrManifest, ts: Duration) -> String {
@@ -1055,15 +1084,14 @@ pub fn target_cid(manifest: &PitrManifest, ts: Duration) -> String {
 /// `verify-backup --level full` does, and the history after the recovered point is
 /// recorded as abandoned in the manifest. `dry_run` prints the plan and changes nothing.
 ///
-/// With encryption enabled, a plain base backup or segment is refused unless
-/// `allow_unencrypted` is set: neither it nor the manifest that lists it is authenticated.
-/// So is a base backup that only a previous key opens and that the manifest has no checksum of.
+/// With encryption enabled, what the current key does not vouch for is refused unless `allow`
+/// says otherwise, see [`RecoveryAllow`].
 pub async fn pitr_recover_server_core(
     config: &Configuration,
     target: &RecoveryTargetSpec,
     dry_run: bool,
     region: Option<&str>,
-    allow_unencrypted: bool,
+    allow: RecoveryAllow,
 ) -> Result<RecoveryOutcome, PitrError> {
     // A recovery replaces the database and takes over the journals of the WAL directory: it
     // never runs next to a server archiving into it, and nothing archives into it while it
@@ -1079,7 +1107,7 @@ pub async fn pitr_recover_server_core(
     let mut opened = open_archive(config, region).await?;
     let manifest_state =
         std::mem::replace(&mut opened.manifest_state, Ok(ManifestState::Authentic))?;
-    let trust_manifest = accept_manifest(manifest_state, allow_unencrypted)?;
+    let trust_manifest = accept_manifest(manifest_state, allow.unencrypted)?;
     let plan = plan_recovery(&opened.manifest, target)?;
 
     if plan.base.server_version != env!("KUBIDM_PKG_SERIES") {
@@ -1112,11 +1140,19 @@ pub async fn pitr_recover_server_core(
     )?;
 
     // Reading segments changes nothing, so the dry run can report the exact record count.
-    let replay = load_records(&opened, &plan, allow_unencrypted).await?;
+    let replay = load_records(&opened, &plan, allow.unencrypted).await?;
     let record_count = replay.total;
     let recovered_ts = replay.last_ts.unwrap_or(plan.base.watermark_ts);
     let recovered_cid = target_cid(&opened.manifest, recovered_ts);
     print_plan(&opened, &plan, &replay, recovered_ts);
+    if !allow.previous_key_base
+        && may_need_previous_key_base(&plan.base, &opened.settings.encryption)
+    {
+        eprintln!(
+            "  Note:         the manifest has no checksum of the base backup. If only a previous \
+             key opens it, the recovery refuses it without --allow-previous-key-base"
+        );
+    }
 
     if dry_run {
         eprintln!("Dry run: no changes were made.");
@@ -1155,9 +1191,12 @@ pub async fn pitr_recover_server_core(
     let committed = crate::backup::restore::restore_and_replay_commit(
         config,
         base.path(),
-        Some(&plan.base),
+        Some(ListedBase {
+            base: &plan.base,
+            allow_previous_key: allow.previous_key_base,
+        }),
         replay.into_records(),
-        allow_unencrypted,
+        allow.unencrypted,
     )
     .await
     .map_err(|err| {
@@ -1256,7 +1295,9 @@ fn accept_manifest(state: ManifestState, allow_unencrypted: bool) -> Result<bool
          region. The seal is only checked with the current key of [online_backup.encryption], \
          never with previous_keys: if the server changed the archive last before the key was \
          changed, configure the key of that time as the current one for this recovery, and the \
-         other keys as previous_keys. --allow-unencrypted uses it as it is"
+         other keys as previous_keys. Never do that with a key that may have leaked, unless you \
+         know that nobody changed the archive: whoever has the key can seal another manifest. \
+         --allow-unencrypted uses the manifest as it is, without any check of the seal"
     );
     Err(err)
 }
@@ -1310,8 +1351,8 @@ fn base_restore_error(key: &str, err: RestoreError) -> PitrError {
         }
         RestoreError::Open(err @ BackupOpenError::PreviousKeyWithoutChecksum { .. }) => {
             PitrError::NotRecoverable(format!(
-                "base backup {key}: {err}. If you trust where it comes from, run the command \
-                 again with --allow-unencrypted"
+                "base backup {key}: {err}. If you know that nobody did, run the command again \
+                 with --allow-previous-key-base"
             ))
         }
     }
@@ -1824,15 +1865,26 @@ mod tests {
             lock_wal_dir(&config).await,
             Err(PitrError::Wal(kubidmd_lib::repl::wal::WalError::Locked(_)))
         ));
-        let dry = pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, true, None, false)
-            .await
-            .unwrap();
+        let dry = pitr_recover_server_core(
+            &config,
+            &RecoveryTargetSpec::Latest,
+            true,
+            None,
+            RecoveryAllow::NOTHING,
+        )
+        .await
+        .unwrap();
         assert!(dry.dry_run);
         assert!(pitr_list_server_core(&config, None).await);
 
-        let refused =
-            pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, false, None, false)
-                .await;
+        let refused = pitr_recover_server_core(
+            &config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            RecoveryAllow::NOTHING,
+        )
+        .await;
         assert!(
             matches!(&refused, Err(PitrError::Wal(err)) if err.to_string().contains("Stop the server")),
             "{refused:?}"
@@ -1845,9 +1897,14 @@ mod tests {
 
         // Once the server stopped, the recovery runs, up to the base that is not one.
         drop(server);
-        let failed =
-            pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, false, None, false)
-                .await;
+        let failed = pitr_recover_server_core(
+            &config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            RecoveryAllow::NOTHING,
+        )
+        .await;
         assert!(
             matches!(&failed, Err(err) if !matches!(err, PitrError::Wal(_))),
             "{failed:?}"
@@ -2162,6 +2219,38 @@ mod tests {
     }
 
     #[test]
+    fn test_a_plan_tells_that_its_base_may_need_the_flag() {
+        let named = |key: &str, checksum: Option<&str>| PitrBaseBackup {
+            checksum_sha256: checksum.map(str::to_string),
+            ..base(key, 100)
+        };
+        let encrypted = "backup-2024-01-01T00:00:00Z.json.gz.enc";
+        let plain = "backup-2024-01-01T00:00:00Z.json.gz";
+        let one_key = fast_encryption(Path::new("/passphrase"));
+        let two_keys = BackupEncryptionConfig {
+            previous_keys: vec![Default::default()],
+            ..one_key.clone()
+        };
+        let disabled = BackupEncryptionConfig {
+            enabled: false,
+            ..two_keys.clone()
+        };
+        for (base, encryption, expected) in [
+            (named(encrypted, None), &two_keys, true),
+            (named(encrypted, Some(BASE_CHECKSUM)), &two_keys, false),
+            (named(plain, None), &two_keys, false),
+            (named(encrypted, None), &one_key, false),
+            (named(encrypted, None), &disabled, false),
+        ] {
+            assert_eq!(
+                may_need_previous_key_base(&base, encryption),
+                expected,
+                "{base:?}"
+            );
+        }
+    }
+
+    #[test]
     fn test_base_restore_error_names_the_base_and_the_cause() {
         use crate::backup::BackupEncryptionError;
 
@@ -2220,7 +2309,9 @@ mod tests {
         };
         match base_restore_error(key, RestoreError::Open(unlisted)) {
             PitrError::NotRecoverable(msg) => assert!(
-                msg.contains("old-key") && msg.contains("--allow-unencrypted"),
+                msg.contains("old-key")
+                    && msg.contains("--allow-previous-key-base")
+                    && !msg.contains("--allow-unencrypted"),
                 "{msg}"
             ),
             other => panic!("expected a refusal, got {other:?}"),

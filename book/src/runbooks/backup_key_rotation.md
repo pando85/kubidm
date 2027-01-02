@@ -31,7 +31,9 @@ called `passphrase` in the listings.
 
 1. If you upgraded from 1.13.0-rc.6 or older and made no online backup since, make one before you change the key. Older
    versions didn't record the checksum of a base backup, and `recover` refuses such a base backup if only a previous key
-   opens it. See [The Sealed Manifest](../backup_and_restore.md#the-sealed-manifest).
+   opens it, unless you add `--allow-previous-key-base`. The new backup only helps for targets after it: earlier ones
+   still need the flag. With base backups in S3, wait for the scheduled online backup: a manual one is never a base
+   there. See [The Sealed Manifest](../backup_and_restore.md#the-sealed-manifest).
 
 2. Create the new secret next to the old one and give it a new identifier. Move the old key to the
    [previous keys](../backup_and_restore.md#previous-keys), with the `key_identifier` it had, or without one if it had
@@ -78,7 +80,8 @@ called `passphrase` in the listings.
        "/var/lib/private/kubidmd/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz.enc"
    ```
 
-   It prints `Backup encrypted with key 'prod-2027'`.
+   It prints `Backup encrypted with key 'prod-2027'`. With base backups in S3, a manual backup is never a base: there
+   you need both keys until the next scheduled online backup.
 
 5. Keep the old key in the configuration and in the secret store as long as backups or WAL segments made with it are
    kept: `versions` backups, and at least `retention_days` and the age of the oldest base backup. Once `list-backups`
@@ -89,7 +92,8 @@ called `passphrase` in the listings.
    retention you need, delete the old backups and WAL segments from every location (local, S3, replication regions), and
    destroy the old secret and remove it from `previous_keys`. Until then, somebody with the old secret who can write to
    the backup location can also make a backup that `restore` and `verify-backup` accept. `recover` refuses it, because
-   the manifest lists another checksum.
+   the manifest lists another checksum. That only holds while the old key is not the current one: never swap the keys,
+   as described below, for a key that leaked.
 
 **Restoring an artifact made with a previous key:** put every key that it needs in `previous_keys` and run the command
 as usual. A recovery works across any number of rotations:
@@ -104,12 +108,19 @@ manifest. It doesn't decrypt the base backup: check the one that it prints with 
 If `recover` says that the base backup `is not the backup that the PITR manifest lists`, it was damaged or replaced. Use
 the copy of a region with `--region`, or an earlier target. Check who can write to the backup location.
 
+If `recover` says that the manifest `has no checksum` of the base backup, an older version made that base backup, and
+only a previous key opens it. Somebody with that key could have replaced it. If you know that nobody did, add
+`--allow-previous-key-base`. The dry run says beforehand if the checksum is missing.
+
 If a key is missing, the error names it. If its secret is lost, you can only reach points that the other keys open:
 before the rotation with the old key, and from the first base backup made with the new key on with the new key.
 
 `recover` says that the manifest is not authenticated: on another host than the server, it has to be sealed with the
 current key of the configuration. If the server changed its archive for the last time before the key was changed, use a
-copy of the configuration with the old key as the current one, and the new key as a previous one. Then:
+copy of the configuration with the old key as the current one, and the new key as a previous one.
+
+**Never do this with a key that may have leaked**, unless you know that nobody changed the archive. `recover` then
+accepts a manifest that somebody sealed with the leaked key, and restores what it lists. Otherwise:
 
 1. Run `recover` with this copy. It seals the manifest with the old key.
 2. Start the server on the same host, with the same WAL directory and the normal configuration. It recognises the
@@ -132,7 +143,8 @@ kubidmd database restore -c /etc/kubidmd/server.toml --allow-unencrypted /var/li
 
 ## Verify recovery
 
-- `pitr-list` shows the segments archived since the restart with the new key, and the backup of step 4 as a base.
+- `pitr-list` shows the segments archived since the restart with the new key, and the backup of step 4 as a base (with
+  base backups in S3, the next scheduled online backup).
 - `kubidmd database verify-backup -c /etc/kubidmd/server.toml <backup of step 4>` prints
   `Backup restore verification: PASS`.
 - `kubidmd database recover -c /etc/kubidmd/server.toml --latest --dry-run` succeeds with the new key.

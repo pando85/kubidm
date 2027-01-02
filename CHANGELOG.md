@@ -112,9 +112,10 @@ already has is still accepted.
   `[[online_backup.encryption.previous_keys]]`. Restores, verifications and point-in-time recovery then open old backups
   with them, also if the key was changed several times between the base backup and the target. Before, `recover` refused
   that. New backups always use the current key. An old key that is missing only logs a warning until a restore needs it.
-  Keep each one as long as a backup or WAL segment that needs it. Older versions ignore the setting. Before the first
-  change of the key after this upgrade, take an online backup: `recover` refuses a base backup of an older version that
-  only a previous key opens, unless `--allow-unencrypted` is set. In the Helm chart it is
+  Keep each one as long as a backup or WAL segment that needs it. Older versions ignore the setting. `recover` refuses a
+  base backup of an older version that only a previous key opens, unless the new flag `--allow-previous-key-base` is
+  set. So take an online backup before the first change of the key after this upgrade: targets after it don't need the
+  flag. With base backups in S3, wait for the scheduled one. In the Helm chart it is
   `config.onlineBackup.encryption.previousKeys`. See
   [Previous Keys](https://pando85.github.io/kubidm/master/backup_and_restore.html#previous-keys)
 - Backups: the manifest of the WAL archive now lists the SHA-256 of every base backup. `recover` refuses a base backup

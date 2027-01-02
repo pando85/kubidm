@@ -521,6 +521,17 @@ pub async fn verify_backup_server_core(
             None => "no".to_string(),
         }
     );
+    let wal_archive = config
+        .online_backup
+        .as_ref()
+        .and_then(|online_backup| online_backup.wal_archive.as_ref());
+    if structural.previous_key && wal_archive.is_some_and(|wal_archive| wal_archive.enabled) {
+        eprintln!(
+            "  Opened by a previous key: as a base backup, `recover` refuses it without \
+             --allow-previous-key-base if the PITR manifest has no checksum of it. `pitr-list` \
+             shows that"
+        );
+    }
     eprintln!("  Entries: {}", report.entry_count);
     eprintln!(
         "  Written by server version: {}",
