@@ -358,6 +358,16 @@ keeps what the profile page uses of upstream's file.
   `idm/oauth2.rs` at sign-in: compare them after an upstream sync.
 - **Client secret.** Handled like the reset link, in `#secret-card`. `OAuth2ClientDetail` never has it, only whether the
   reader may ask for it. The handler wants an unlocked session, although the API gives it to one that can only read.
+- **Read only sessions.** `navbar_ctx.can_unlock` says whether the session can ever be unlocked. `admin/locked.html`
+  offers it or says that the session is read only, so include it and don't write another link to `/ui/unlock`.
+- **Access rules.** `access_rule.rs` shows a rule and changes its conditions. What a rule is, and the checks, are in
+  `proto/src/access_rule.rs`, which the command line tool uses too. **Sign-in policies** are in `sign_in_policy.rs`
+  (list, page, and the buttons with a question) and `sign_in_policy_form.rs` (the form).
+- **A step before saving.** Both forms first answer with what the change does (`…_check.html`), in the place of the
+  form. Each form sends `seen`, which stands for the content that the person saw. The server compares it in the
+  transaction that writes, and refuses if it is no longer the same. Send only what differs: a value that is written
+  again gets a new change ID, and can undo a change on another server.
+- **Pictures** of these pages are made by `tests/ui/rules_and_policies.e2e.mjs`.
 - The writes in `admin_api_router` need the header `HX-Request`, which a form on another site can't set.
   `own_pages_only` checks it: `HxRequestGuardLayer` of `axum_htmx` runs the handler before it refuses.
 

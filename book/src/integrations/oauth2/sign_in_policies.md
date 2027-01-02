@@ -194,6 +194,31 @@ claim, and accounts without a value for it get none.
 
 ## Managing policies
 
+### In the web interface
+
+**Admin > Sign-in policies** lists the policies, and each has a page that says in one sentence what it does. The page of
+an OAuth2 client lists those of the client.
+
+- A new policy only reports. Let people sign in for some days, look at [what it logs](#finding-the-reason), and then
+  choose **Enforce** on its page. Before you confirm, the page says who or what can't sign in any more, as far as the
+  server can know, for example if your own address is in none of the networks.
+- A change shows what it does before you save it. If the policy is enforced, this includes the same warnings.
+- If somebody changed the policy after you opened the page, nothing is saved. Look at it again, and then decide. This
+  only covers the server that you are connected to: change policies on one server, or wait until the servers have
+  replicated.
+- Without a group, a policy is for everyone. If you delete the only group of a policy, the policy is for everyone from
+  then on.
+
+A policy that refuses too much never keeps you out of Kubidm itself. Sign in to Kubidm and choose **Only report** on the
+page of the policy.
+
+Changes need an unlocked session. The page only shows policies that your account may read completely.
+
+### With the command line tool
+
+The command line tool has no such steps: a new policy is enforced as soon as it has a requirement, unless you set
+`report-only` first.
+
 Create a policy for a client, then set its requirements:
 
 ```bash

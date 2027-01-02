@@ -53,6 +53,17 @@ there. The offer depends on the profiles only, so it doesn't say whether there i
 is nothing more. Sessions that can't be unlocked get no offer, such as those of people who signed in with an external
 identity provider.
 
+### Manage the Conditions in the Web Interface
+
+**Admin > Access rules** lists the access control profiles, which are called access rules there, for members of
+`idm_access_control_admins`. The page of a rule says who may do what and when the rule applies, and its conditions can
+be changed there in an unlocked session. Times are in UTC.
+
+Nothing is saved before you have seen what the change does: whether the rule gives more or less access than now, and
+whether you lose something yourself. The limits are the same as [below](#manage-the-conditions-with-the-cli): conditions
+that would never apply are refused, `idm_acp_acp_manage` can't have any, and if somebody changed the conditions in the
+meantime, nothing is saved. Rules of [delegations](delegation.md) are on the page of the delegation.
+
 ### Manage the Conditions with the CLI
 
 The commands call an access control profile an access rule. `list` and `show` need no re-authentication. A change needs

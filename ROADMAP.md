@@ -283,6 +283,7 @@ viewed, created and deleted there, and are changed with the command line tool.
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -------------------------------------------------- |
 | Remove the experimental-features gate                 | ✅                                              | ✅     | [#778](https://github.com/pando85/kubidm/pull/778) |
 | Offer to unlock when reading a list needs it          | ✅                                              | ✅     | [#843](https://github.com/pando85/kubidm/pull/843) |
+| No offer to unlock if a session can only read         | ✅                                              | ✅     | [#999](https://github.com/pando85/kubidm/pull/999) |
 | OAuth2 client page: view, secret on request, delete   | ✅ upstream OAuth2 API                          | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
 | Create an OAuth2 client                               | ✅ upstream OAuth2 API                          | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
 | Group view: expiry and temporary grants               | ✅                                              | ✅     | [#736](https://github.com/pando85/kubidm/pull/736) |
@@ -309,10 +310,10 @@ built-in profile is like this.
 
 ### U5: policy editors
 
-| Item                                                          | Backend                                    | Status | PR |
-| ------------------------------------------------------------- | ------------------------------------------ | ------ | -- |
-| Sign-in policy editor                                         | ✅ through `/v1/raw`, like the CLI and SDK | ⏳     |    |
-| ACP condition editor: reauth, reauth max age and time windows | ✅ CLI and SDK for ACP conditions          | ⏳     |    |
+| Item                                                          | Backend                                    | Status | PR                                                 |
+| ------------------------------------------------------------- | ------------------------------------------ | ------ | -------------------------------------------------- |
+| Sign-in policy editor                                         | ✅ through `/v1/raw`, like the CLI and SDK | ✅     | [#999](https://github.com/pando85/kubidm/pull/999) |
+| ACP condition editor: reauth, reauth max age and time windows | ✅ CLI and SDK for ACP conditions          | ✅     | [#999](https://github.com/pando85/kubidm/pull/999) |
 
 ### Backend prerequisites for the UI
 
