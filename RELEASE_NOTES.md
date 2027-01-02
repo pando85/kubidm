@@ -26,6 +26,110 @@ GitHub releases are marked as pre-releases.
 We value your feedback! First, please see our [code of conduct]. If you have questions please join our
 [gitter community channel] or open a [GitHub discussion]. Bugs and feature requests go to the [issue tracker].
 
+## 2027-01-02 - Kubidm 1.13.0-rc.7
+
+This is the seventh Kubidm release candidate: **fixes for local accounts on Unix hosts and for replication, Arch Linux
+packages for the Unix integration, and a password length and strength that you can configure**. It is a pre-release, not
+a stable version: try it on a copy of your data first. Pin `ghcr.io/pando85/kubidmd:1.13.0-rc.7` (and `kubidm-tools`,
+`radius`); the `1.13` and `latest` tags are published with stable 1.13.0. The [changelog] has the full list of changes.
+If you run Kanidm today, read [Migrating from Kanidm][migration guide] instead of the upgrade steps below. If you come
+from an older release candidate, read its steps as well.
+
+### 1.13.0-rc.7 Before You Upgrade
+
+**Hosts with the Unix integration (`kubidm-unixd`)**
+
+- **First, check your local accounts.** After the update, an expired local account is refused, also `root` and accounts
+  that only sign in with an SSH key. So is an account whose password expired and was not changed within its inactivity
+  period. Run this for each local account that you need:
+
+  ```bash
+  sudo chage -l <account>
+  ```
+
+  - If "Account expires" is today or in the past, remove the date: `sudo chage -E -1 <account>`.
+  - If "Password inactive" is today or in the past, switch the password age off: `sudo chage -M -1 <account>`. Use this
+    for an account with a locked password, such as one with only SSH keys. `chage -I -1` is not enough there.
+
+- **Then update the Unix packages on every host**, and restart both services:
+  `sudo systemctl restart kubidm-unixd kubidm-unixd-tasks`. An upgrade of the server does not fix the hosts.
+
+**Servers**
+
+- **Back up first.** The Kubidm extension level stays at 8.
+- **Upgrade every server in the same window.** Replication between different pre-releases is not supported, and a server
+  that is not upgraded does not have the fixes.
+- **Check the minimum password lengths that you set.** A value below the defaults was ignored until now, and counts
+  after the upgrade. New passwords can then be shorter than before. This lists the groups that set one:
+
+  ```bash
+  kubidm group list -D idm_admin -o json | jq -r '
+      .[] | select(.auth_password_minimum_length)
+      | "\(.spn[0]): \(.auth_password_minimum_length[0])"'
+  ```
+
+  - To remove a value: `kubidm group account-policy reset-password-minimum-length <group name>`.
+  - UNIX passwords of accounts that need a second factor now need 10 characters by default, no longer 15.
+  - Whoever may add members to a group with a low value can now also lower a person's minimum. A value on
+    `idm_all_persons` prevents that, see [a lower limit for all people].
+  - Tools that write a value outside 8 to 128, such as Kaniop, now get an error (HTTP 400). Writing the value that a
+    group already has is still accepted.
+- **More people can end sessions.** Members of `idm_people_admins`, `idm_service_desk` and `idm_people_on_boarding` can
+  see and end the sessions of the people whose credentials they may reset. Sessions of members of `idm_high_privilege`
+  are excluded. Ending the session of another account now needs a privileged session, also for automation: a read-only
+  API token is refused.
+- **Update your monitoring.** Add the alerts `KubidmAllSuppliersRefuse` and `KubidmSupplierRejected`, see
+  [every supplier refuses] and [a node refuses a supplier]. `/readyz` no longer answers 503 for a supplier that is
+  refused because one of the two servers missed changes.
+- **A server that was off for more than 7 days:** keep it out of the load balancer until it is repaired, and don't run
+  `kubidmd configtest` on it. See [a server does not repair itself].
+- **Release candidates add the default members of built-in groups at every start.** If you removed one on purpose,
+  [remove default members again] after the upgrade and after each restart.
+
+**To go back**, stop every server and restore the backup with 1.13.0-rc.6. With more than one server, see
+[how to roll back]. If you set `password_minimum_strength`, remove the line from `server.toml` first: older versions
+don't start with it.
+
+### 1.13.0-rc.7 Security Fixes
+
+These affect 1.13.0-rc.1 to 1.13.0-rc.6.
+
+- **Unix hosts accepted expired local accounts** in the account phase of PAM, for example for a sign-in with an SSH key.
+- **Unix hosts could still accept an old local password** for some seconds after it was changed or locked, and longer
+  while `kubidm-unixd-tasks` did not run.
+- **A server that was cut off for 7 days but kept running could bring deleted accounts back.** The other servers now
+  refuse its changes. It still has to be refreshed.
+- **The Unlock button could lead to another site** after you confirmed that it is you, with a prepared link. That site
+  got no credentials and no session.
+
+### 1.13.0-rc.7 Release Highlights
+
+- **Arch Linux** has the daemon and the PAM and NSS modules in the AUR, as `kubidm-unixd-clients` (from source) and
+  `kubidm-unixd-clients-bin` (release binaries). They are published after the release. They change no PAM file and no
+  `nsswitch.conf`, and start nothing: you do that. See [Arch Linux for the Unix integration].
+- **Password length and strength** can be configured. The [minimum password length] can be from 8 to 128. The
+  `password_minimum_strength` of new passwords can be 2, 3 or 4, and stays 4 by default, see [password quality]. Use 3
+  or 4 if the server can be reached from the internet.
+- **Administrators can end the sessions of another person** with the command line tool or the API, see
+  [ending the sessions of a person].
+- **Admin > SCIM targets** shows whether each target works, and can try it and switch it on and off. See
+  [SCIM targets in the web interface].
+- **Unlock offer:** if an access rule shows something only after you confirmed that it is you, the admin pages now offer
+  to unlock.
+- **Replication:** a pull no longer rebuilds all indexes. A server that every supplier refuses says so loudly. A server
+  that was off for more than 7 days refreshes itself, if a supplier has `automatic_refresh` and that is safe. A purge no
+  longer fails after two servers deleted the same entry.
+- **Unix hosts:** the PAM module no longer writes its messages into the output of programs such as `sudo`.
+
+### 1.13.0-rc.7 Known Limitations
+
+- Replication: in a rare case with more than two servers, a deleted entry can still come back from a server that was cut
+  off. Refresh every server that was cut off for more than 7 days, also if no other server refuses it.
+- The web interface can't end the sessions of another person yet. To create a SCIM target, or to change its address,
+  token or groups, use the command line tool.
+- The other limitations are the same as in 1.13.0-rc.5, see below, except for delegations, the SCIM targets and the
+  repair of a server that was off.
+
 ## 2026-12-31 - Kubidm 1.13.0-rc.6
 
 This is the sixth Kubidm release candidate: **delegations in the web interface, and Arch Linux packages for the command
@@ -646,3 +750,13 @@ releases up to 1.12, see the [Kanidm release notes](https://github.com/kanidm/ka
 [delegations in the web interface]: https://pando85.github.io/kubidm/master/access_control/delegation.html#in-the-web-interface
 [Arch Linux packages]: https://pando85.github.io/kubidm/master/installing_client_tools.html#arch-linux
 [Debian and Ubuntu packages]: https://pando85.github.io/kubidm/master/packaging/ppa_packages.html
+[Arch Linux for the Unix integration]: https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#arch-linux
+[remove default members again]: https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#remove-default-members-again
+[password quality]: https://pando85.github.io/kubidm/master/accounts/account_policy.html#password-quality
+[minimum password length]: https://pando85.github.io/kubidm/master/accounts/account_policy.html#setting-minimum-password-length
+[a lower limit for all people]: https://pando85.github.io/kubidm/master/accounts/account_policy.html#set-a-lower-limit-for-all-people
+[ending the sessions of a person]: https://pando85.github.io/kubidm/master/accounts/authentication_and_credentials.html#ending-the-sessions-of-a-person
+[every supplier refuses]: https://pando85.github.io/kubidm/master/runbooks/replication.html#every-supplier-refuses
+[a node refuses a supplier]: https://pando85.github.io/kubidm/master/runbooks/replication.html#this-node-refuses-a-supplier
+[a server does not repair itself]: https://pando85.github.io/kubidm/master/runbooks/replication.html#the-server-does-not-repair-itself
+[SCIM targets in the web interface]: https://pando85.github.io/kubidm/master/integrations/scim_provisioning.html#in-the-web-interface
