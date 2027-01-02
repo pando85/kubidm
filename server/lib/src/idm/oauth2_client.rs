@@ -341,26 +341,23 @@ impl IdmServerProxyWriteTransaction<'_> {
     }
 }
 
+/// Kubidm: why the server doesn't take an address of a provider, see [`endpoint_problem`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndpointProblem {
+    /// It has `user:password@` in it.
+    Credentials,
+    /// It is not https, and not on this computer.
+    NotHttps,
+}
+
 /// Kubidm: the server itself sends the client secret and the access token to the token
 /// and introspection endpoints, and a federation's users type their IdP password at its
 /// authorisation endpoint, so they must use https. Plain http is only accepted when the
 /// host is a loopback address (`localhost`, `127.0.0.0/8` or `::1`), for local
 /// development and tests. Credentials in the URL (`user:password@`) are never accepted.
-fn require_secure_endpoint_url(
-    uuid: Uuid,
-    endpoint_name: &str,
-    url: &Url,
-) -> Result<(), OperationError> {
+pub fn endpoint_problem(url: &Url) -> Option<EndpointProblem> {
     if !url.username().is_empty() || url.password().is_some() {
-        error!(
-            ?uuid,
-            "OAuth2 provider {endpoint_name} endpoint must not contain credentials (user:password@)"
-        );
-        return Err(OperationError::InvalidValueState);
-    }
-
-    if url.scheme() == "https" {
-        return Ok(());
+        return Some(EndpointProblem::Credentials);
     }
 
     let is_loopback = match url.host() {
@@ -370,16 +367,37 @@ fn require_secure_endpoint_url(
         None => false,
     };
 
-    if url.scheme() == "http" && is_loopback {
-        return Ok(());
+    if url.scheme() == "https" || (url.scheme() == "http" && is_loopback) {
+        None
+    } else {
+        Some(EndpointProblem::NotHttps)
     }
+}
 
-    error!(
-        ?uuid,
-        %url,
-        "OAuth2 provider {endpoint_name} endpoint must use https (http is only allowed on loopback addresses)"
-    );
-    Err(OperationError::InvalidValueState)
+/// Kubidm: refuse an address with an [`EndpointProblem`].
+fn require_secure_endpoint_url(
+    uuid: Uuid,
+    endpoint_name: &str,
+    url: &Url,
+) -> Result<(), OperationError> {
+    match endpoint_problem(url) {
+        None => Ok(()),
+        Some(EndpointProblem::Credentials) => {
+            error!(
+                ?uuid,
+                "OAuth2 provider {endpoint_name} endpoint must not contain credentials (user:password@)"
+            );
+            Err(OperationError::InvalidValueState)
+        }
+        Some(EndpointProblem::NotHttps) => {
+            error!(
+                ?uuid,
+                %url,
+                "OAuth2 provider {endpoint_name} endpoint must use https (http is only allowed on loopback addresses)"
+            );
+            Err(OperationError::InvalidValueState)
+        }
+    }
 }
 
 fn oauth2_client_provider_from_entry(

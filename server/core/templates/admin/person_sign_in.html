@@ -1,0 +1,26 @@
+/* The outside identity provider of the person, for who can see it: `page`, `person` and `name`. */
+<section id="person-sign-in">
+	<div class="k-head">
+		<div><h2>Signs in through</h2></div>
+		(% if page.can_link() %)<button type="button" class="btn btn-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#linkModal">Link to a provider</button>(% endif %)
+		(% if page.can_unlink() %)<button type="button" class="btn btn-secondary text-danger btn-sm" data-bs-toggle="modal" data-bs-target="#unlinkModal">Unlink</button>(% endif %)
+	</div>
+	(% if let Some(link) = page.link() %)
+	<div class="k-card"><dl class="k-facts">
+		<div><dt>Identity provider</dt><dd>(% if link.opens %)<a href="/ui/admin/provider/(( link.provider ))/view">(( link.provider_name ))</a>(% else %)(( link.provider_name ))(% endif %)</dd></div>
+		<div><dt>Username there</dt><dd>(( link.login_name ))</dd></div>
+		<div><dt>ID there</dt><dd><span class="k-mono">(( link.subject ))</span></dd></div>
+	</dl></div>
+	(% if person.high_privilege %)
+	<div class="k-note wait mt-3">
+		(% include "kit/icons/alert.html" %)
+		<div class="k-min0"><p>This account has high privilege now, so the server refuses this way to sign in. (( name )) needs credentials of this server.</p></div>
+	</div>
+	(% endif %)
+	(% else %)
+	<div class="k-card k-pad">
+		<p class="mb-0">No identity provider. (( name )) signs in with credentials of this server.</p>
+		(% if person.high_privilege %)<p class="k-small k-muted mt-1 mb-0">An account with high privilege can't be linked to one.</p>(% else if page.has_no_provider() %)<p class="k-small k-muted mt-1 mb-0">To link them, someone has to add an identity provider first.</p>(% endif %)
+	</div>
+	(% endif %)
+</section>

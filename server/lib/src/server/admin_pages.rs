@@ -37,7 +37,9 @@ use crate::server::access::profiles::{AccessControlProfile, AccessControlReceive
 use crate::server::access::{Access, AccessControlsTransaction, AccessEffectivePermission};
 use crate::server::authorization::can_elevate;
 use crate::server::delegation::may_administer_delegations;
-use crate::server::directory::{access_rules, allows, sign_in_policies, DirectoryKind};
+use crate::server::directory::{
+    access_rules, allows, federations, sign_in_policies, DirectoryKind,
+};
 use std::collections::BTreeSet;
 
 /// How many managed entries to check at once. One that counts is enough, and is mostly among the
@@ -58,6 +60,8 @@ pub struct AdminPages {
     pub access_rules: bool,
     /// What a sign-in to an app needs, see [`crate::server::directory::sign_in_policies`].
     pub sign_in_policies: bool,
+    /// Where else people can sign in, see [`crate::server::directory::federations`].
+    pub providers: bool,
     /// The state of the server, see [`crate::server::operate`].
     pub server: bool,
 }
@@ -70,6 +74,7 @@ enum AdminKind {
     ScimTargets,
     AccessRules,
     SignInPolicies,
+    Providers,
 }
 
 impl From<DirectoryKind> for AdminKind {
@@ -99,6 +104,7 @@ impl AdminKind {
             AdminKind::ScimTargets => EntryClass::ScimProvisioningTarget,
             AdminKind::AccessRules => EntryClass::AccessControlProfile,
             AdminKind::SignInPolicies => EntryClass::SignInPolicy,
+            AdminKind::Providers => EntryClass::OAuth2Federation,
         }
     }
 
@@ -112,6 +118,7 @@ impl AdminKind {
             // These pages leave out what the reader can only see a part of.
             AdminKind::AccessRules => &access_rules::SHOWN,
             AdminKind::SignInPolicies => &sign_in_policies::SHOWN,
+            AdminKind::Providers => &federations::SHOWN,
         }
     }
 
@@ -146,7 +153,7 @@ impl AdminKind {
                 EntryClass::OAuth2ResourceServerBasic,
                 EntryClass::OAuth2ResourceServerPublic,
             ],
-            AdminKind::ScimTargets | AdminKind::SignInPolicies => &[],
+            AdminKind::ScimTargets | AdminKind::SignInPolicies | AdminKind::Providers => &[],
             AdminKind::AccessRules => &[
                 EntryClass::AccessControlCreate,
                 EntryClass::AccessControlDelete,
@@ -222,6 +229,7 @@ impl QueryServerReadTransaction<'_> {
             scim_targets: offers(AdminKind::ScimTargets)?,
             access_rules: offers(AdminKind::AccessRules)?,
             sign_in_policies: offers(AdminKind::SignInPolicies)?,
+            providers: offers(AdminKind::Providers)?,
             server: self.may_operate_server(ident)?,
         })
     }
@@ -245,6 +253,11 @@ impl QueryServerReadTransaction<'_> {
     /// The same for sign-in policies.
     pub fn sign_in_policies_may_see_more_unlocked(&self, ident: &Identity) -> bool {
         self.may_see_more_unlocked(ident, AdminKind::SignInPolicies)
+    }
+
+    /// The same for outside identity providers.
+    pub fn federations_may_see_more_unlocked(&self, ident: &Identity) -> bool {
+        self.may_see_more_unlocked(ident, AdminKind::Providers)
     }
 
     fn may_see_more_unlocked(&self, ident: &Identity, kind: AdminKind) -> bool {
@@ -405,6 +418,7 @@ mod tests {
         scim_targets: false,
         access_rules: false,
         sign_in_policies: false,
+        providers: false,
         server: false,
     };
     const PEOPLE: AdminPages = AdminPages {
@@ -428,6 +442,7 @@ mod tests {
         scim_targets: false,
         access_rules: false,
         sign_in_policies: false,
+        providers: false,
         server: false,
     };
     /// Of a rule that says nothing about the kind of entry.
@@ -437,6 +452,10 @@ mod tests {
     };
     const SCIM_TARGETS: AdminPages = AdminPages {
         scim_targets: true,
+        ..NOBODY
+    };
+    const PROVIDERS: AdminPages = AdminPages {
+        providers: true,
         ..NOBODY
     };
     const SERVER: AdminPages = AdminPages {
@@ -564,6 +583,7 @@ mod tests {
                 delegations: true,
                 scim_targets: true,
                 access_rules: true,
+                providers: true,
                 server: true,
                 ..GROUPS
             }
@@ -592,6 +612,9 @@ mod tests {
                 },
             ),
             (UUID_IDM_SCIM_PROVISIONING_ADMINS, SCIM_TARGETS),
+            (UUID_IDM_OAUTH2_CLIENT_ADMINS, PROVIDERS),
+            // They link people on the page of each person, and need another role to open it.
+            (UUID_IDM_OAUTH2_ACCOUNT_ADMINS, NOBODY),
             // They only read others.
             (UUID_IDM_PEOPLE_PII_READ, NOBODY),
             (UUID_IDM_ACCOUNT_MAIL_READ, NOBODY),
@@ -1280,6 +1303,7 @@ mod tests {
                     (AdminKind::ScimTargets, shown.scim_targets),
                     (AdminKind::AccessRules, shown.access_rules),
                     (AdminKind::SignInPolicies, shown.sign_in_policies),
+                    (AdminKind::Providers, shown.providers),
                 ] {
                     let mut entries = txn
                         .internal_search(filter!(f_eq(Attribute::Class, kind.class().into())))

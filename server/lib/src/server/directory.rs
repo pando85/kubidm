@@ -25,6 +25,7 @@ use time::OffsetDateTime;
 
 pub mod access_rules;
 pub mod delegations;
+pub mod federations;
 pub mod oauth2;
 pub mod rules;
 pub mod scim_targets;

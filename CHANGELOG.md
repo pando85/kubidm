@@ -22,6 +22,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   policies. The page of an OAuth2 client lists its policies. A new policy only reports until you enforce it, and before
   that the page says who can't sign in any more, as far as the server can know. See
   [Managing policies](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#managing-policies)
+- Web interface: **Admin > Identity providers** lets the members of `idm_oauth2_client_admins` add, change and delete
+  outside identity providers, and replace their client secret. The page of a person has the new part **Signs in
+  through**, where those who may link accounts do so. See
+  [OAuth2 Federation](https://pando85.github.io/kubidm/master/integrations/oauth2_federation.html#in-the-web-interface)
 - Backups: after a change of the encryption key, the old ones can stay in the configuration as
   `[[online_backup.encryption.previous_keys]]`. Restores, verifications and point-in-time recovery then open old backups
   with them, also if the key was changed several times between the base backup and the target. Before, `recover` refused

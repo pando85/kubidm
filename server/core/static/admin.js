@@ -1,13 +1,17 @@
 /* global bootstrap */
-/* Kubidm: the dialogs for deleting a person, group or OAuth2 client, for adding a person to a group, and
+/* Kubidm: the dialogs for deleting a person, group, OAuth2 client or identity provider, for adding a
+   person to a group, for linking them to an identity provider, for replacing the client secret of one, and
    for removing a member. The last one serves all rows. */
 
 const place = (modal) => modal.querySelector(".k-refusal");
 
+// What was typed there is gone when the dialog is closed.
+const fresh = ["groupModal", "linkModal", "secretModal"];
+
 document.addEventListener("show.bs.modal", (event) => {
     const modal = event.target;
     place(modal)?.replaceChildren();
-    if (modal.id === "groupModal") {
+    if (fresh.includes(modal.id)) {
         modal.querySelector("form").reset();
     }
     if (modal.id !== "removeModal" || !event.relatedTarget) {

@@ -304,7 +304,7 @@ viewed, created and deleted there, and are changed with the command line tool.
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ✅     | [#794](https://github.com/pando85/kubidm/pull/794) |
 | Delegation management                                 | ✅                                              | ✅     | [#802](https://github.com/pando85/kubidm/pull/802) |
 | SCIM target management: status, dry-run and reconcile | ✅                                              | ✅     | [#822](https://github.com/pando85/kubidm/pull/822) |
-| Federation provider management and account linking    | ✅ CLI and SDK for federation and account links | ⏳     |                                                    |
+| Federation provider management and account linking    | ✅ CLI and SDK for federation and account links | ✅     |                                                    |
 
 The command line tool and the SDK for federation providers and account linking are done
 ([#764](https://github.com/pando85/kubidm/pull/764)), so the federation pages can start.

@@ -368,6 +368,11 @@ keeps what the profile page uses of upstream's file.
   transaction that writes, and refuses if it is no longer the same. Send only what differs: a value that is written
   again gets a new change ID, and can undo a change on another server.
 - **Pictures** of these pages are made by `tests/ui/policies_and_rules.e2e.mjs`.
+- **Identity providers.** `provider.rs` has the list, the page and its dialogs, and `provider_form.rs` the form for a
+  new one and for a change. The client secret never comes back from the server, also not after an error in another
+  field. `directory/federations.rs` of the library only counts the people who are linked, because the reader may not see
+  them. How a person is linked is in `people.rs` and `admin/person_sign_in.html`. Pictures:
+  `tests/ui/providers.e2e.mjs`.
 - The writes in `admin_api_router` need the header `HX-Request`, which a form on another site can't set.
   `own_pages_only` checks it: `HxRequestGuardLayer` of `axum_htmx` runs the handler before it refuses.
 

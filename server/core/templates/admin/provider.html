@@ -1,0 +1,122 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)(( page.name() ))(% endblock %)
+
+(% block head %)
+<script
+	src="/pkg/admin.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+	defer></script>
+<script
+	src="/pkg/account.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+	defer></script>
+(% endblock %)
+
+(% block main %)
+(% let provider = page.provider() %)
+(% let settings = &provider.settings %)
+<main id="main" class="k-stack" hx-history="false">
+	<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/ui/admin/providers">Identity providers</a></li><li class="breadcrumb-item active" aria-current="page">(( page.name() ))</li></ol></nav>
+	(% if let Some(done_words) = page.done_words() %)(% include "admin/done.html" %)(% endif %)
+	(% if page.is_locked() %)
+	(% include "admin/locked.html" %)
+	(% else if !page.can_change() %)
+	<div class="k-note">
+		(% include "kit/icons/info.html" %)
+		<div class="k-min0"><p>Your account has no right to change this identity provider. The members of idm_oauth2_client_admins do.</p></div>
+	</div>
+	(% endif %)
+	<div class="(% if page.has_aside() %)k-with-aside(% else %)k-stack(% endif %)">
+		<div class="k-stack">
+			<section>
+				<div class="k-head"><div><h2>Details</h2></div>(% if page.can_change() %)<a class="btn btn-secondary btn-sm" id="provider-change" href="/ui/admin/provider/(( provider.uuid ))/edit">Change</a>(% endif %)</div>
+				<div class="k-card"><dl class="k-facts" id="provider-facts">
+					<div><dt>Name</dt><dd>(( page.name() ))</dd></div>
+					<div><dt>Sign-in page</dt><dd id="provider-button">(% if let Some(button) = page.button() %)A button “(( button ))”(% else %)No button<small>People type their username first. To show a button, give the provider a name for the sign-in page.</small>(% endif %)</dd></div>
+					<div><dt>Linked</dt><dd id="provider-linked">(( page.linked_words() ))</dd></div>
+					(% if let Some(description) = &settings.description %)<div><dt>Description</dt><dd>(( description ))</dd></div>(% endif %)
+					<div><dt>UUID</dt><dd><span class="k-mono k-id">(( provider.uuid ))</span></dd></div>
+				</dl></div>
+			</section>
+			<section>
+				<div class="k-head"><div><h2>Connection</h2></div></div>
+				<div class="k-card"><dl class="k-facts" id="provider-connection">
+					<div><dt>Redirect address</dt><dd>(% let redirect_address = &page.redirect_address %)(% include "admin/redirect_address.html" %)<small>The provider has to know it. It sends people back there.</small></dd></div>
+					<div><dt>Client ID</dt><dd><span class="k-mono">(( settings.client_id ))</span></dd></div>
+					<div><dt>Client secret</dt><dd>Nobody can read it here</dd></div>
+					(% for (label, address) in page.addresses() %)
+					<div><dt>(( label ))</dt><dd><span class="k-mono">(( address ))</span></dd></div>
+					(% endfor %)
+					<div><dt>Scopes</dt><dd>(% for scope in &settings.scopes %)<div class="k-mono">(( scope ))</div>(% else %)<span class="k-muted">None</span>(% endfor %)</dd></div>
+				</dl></div>
+			</section>
+		</div>
+		(% if page.has_aside() %)
+		<aside class="k-stack" aria-label="Actions">
+			(% if page.can_replace_secret() %)
+			<section class="k-card k-pad">
+				<h2>Replace the client secret</h2>
+				<p class="k-small k-muted mt-1">When the provider gave you a new one.</p>
+				<button type="button" class="btn btn-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#secretModal">Replace secret</button>
+			</section>
+			(% endif %)
+			(% if page.can_delete() %)
+			<section class="k-card k-pad">
+				<h2>Delete this provider</h2>
+				<p class="k-small k-muted mt-1">Nobody can be linked to it any more. An administrator can restore it from the recycle bin.</p>
+				<button type="button" class="btn btn-secondary text-danger btn-sm" data-bs-toggle="modal" data-bs-target="#deleteModal">Delete provider</button>
+			</section>
+			(% endif %)
+		</aside>
+		(% endif %)
+	</div>
+	(% if page.can_replace_secret() %)
+	<div class="modal fade" id="secretModal" tabindex="-1" role="dialog" aria-labelledby="new-secret-title" aria-hidden="true">
+		<div class="modal-dialog modal-dialog-centered">
+			<form class="modal-content" hx-post="/ui/api/admin/provider/(( provider.uuid ))/secret" hx-target="#secret-refusal" hx-sync="this:drop">
+				<input type="hidden" name="seen" value="(( page.detail.seen ))">
+				<div class="modal-header"><h2 id="new-secret-title">Replace the client secret of (( page.name() ))</h2></div>
+				<div class="modal-body">
+					<div class="k-field">
+						<label class="form-label" for="new-client-secret">New client secret</label>
+						<input class="form-control" id="new-client-secret" name="client_secret" type="password" autocomplete="new-password" required autofocus aria-describedby="new-client-secret-help">
+						<p class="k-help" id="new-client-secret-help">The server uses it from then on. If it is wrong, nobody can sign in through this provider until you correct it.</p>
+					</div>
+					<div id="secret-refusal" class="k-refusal" role="alert"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+					<button type="submit" class="btn btn-primary">Replace secret</button>
+				</div>
+			</form>
+		</div>
+	</div>
+	(% endif %)
+	(% if page.can_delete() %)
+	<div class="modal fade" id="deleteModal" tabindex="-1" role="alertdialog" aria-labelledby="delete-title" aria-describedby="delete-text" aria-hidden="true">
+		<div class="modal-dialog modal-dialog-centered">
+			(% if let Some(linked) = page.linked_sentence() %)
+			/* The server would refuse it, so there is no button to delete it. */
+			<div class="modal-content">
+				<div class="modal-header"><h2 id="delete-title">(( page.name() )) can't be deleted yet</h2></div>
+				<div class="modal-body"><p class="mb-0" id="delete-text">(( linked ))</p></div>
+				<div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal" autofocus>Close</button></div>
+			</div>
+			(% else %)
+			<form class="modal-content" hx-post="/ui/api/admin/provider/(( provider.uuid ))/delete" hx-target="#delete-refusal" hx-sync="this:drop">
+				<input type="hidden" name="seen" value="(( page.detail.seen ))">
+				<div class="modal-header"><h2 id="delete-title">Delete (( page.name() ))?</h2></div>
+				<div class="modal-body">
+					<p class="mb-0" id="delete-text">Nobody is linked to it, so nobody loses a way to sign in. An administrator can restore it from the recycle bin for 7 days.</p>
+					<div id="delete-refusal" class="k-refusal" role="alert"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal" autofocus>Keep</button>
+					<button type="submit" class="btn btn-danger">Delete provider</button>
+				</div>
+			</form>
+			(% endif %)
+		</div>
+	</div>
+	(% endif %)
+</main>
+(% endblock %)

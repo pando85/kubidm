@@ -46,6 +46,7 @@ pub(super) async fn view_band_slim_get(DomainInfo(domain_info): DomainInfo) -> E
         people: true,
         groups: true,
         oauth2: true,
+        providers: true,
         delegations: true,
         scim_targets: true,
         access_rules: true,

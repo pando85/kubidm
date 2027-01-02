@@ -30,6 +30,7 @@ fn page(person: DirectoryRecord, privileged: bool, may_add_to_groups: bool) -> P
         person,
         privileged,
         may_add_to_groups,
+        sign_in: None,
         now: now(),
     }
 }
@@ -221,4 +222,179 @@ fn a_session_that_can_only_read_has_no_way_to_unlock() {
         done: None,
     };
     assert_read_only(&view.render().expect("render"));
+}
+
+fn with_link(link: Option<DirectoryLink>, rights: bool) -> DirectoryPersonLink {
+    let is_linked = link.is_some();
+    DirectoryPersonLink {
+        link,
+        may_link: rights && !is_linked,
+        link_now: rights && !is_linked,
+        may_unlink: rights && is_linked,
+        unlink_now: rights && is_linked,
+        targets: if rights && !is_linked {
+            vec![DirectoryLinkTarget {
+                uuid: Uuid::from_u128(0x61),
+                name: "example_idp".to_string(),
+            }]
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+fn a_link() -> DirectoryLink {
+    DirectoryLink {
+        id: Uuid::from_u128(0x71),
+        provider: Uuid::from_u128(0x61),
+        provider_name: "example_idp".to_string(),
+        opens: false,
+        login_name: "jonas@example.com".to_string(),
+        subject: "248289761001".to_string(),
+    }
+}
+
+/// The page of somebody who can read links, without any other right.
+fn link_page(sign_in: DirectoryPersonLink, privileged: bool) -> PersonPage {
+    PersonPage {
+        sign_in: Some(sign_in),
+        ..page(person(DirectoryRights::default()), privileged, false)
+    }
+}
+
+#[test]
+fn a_person_without_a_link_can_be_linked() {
+    let shown = html(link_page(with_link(None, true), true), None);
+    assert!(shown.contains("No identity provider. jonas signs in with credentials of this server."));
+    assert!(shown
+        .contains(r#"hx-post="/ui/api/admin/person/00000000-0000-0000-0000-000000000001/link""#));
+    assert!(shown
+        .contains(r#"<option value="00000000-0000-0000-0000-000000000061">example_idp</option>"#));
+    assert!(!shown.contains("Choose one") && !shown.contains("unlinkModal"));
+
+    // With more than one, nothing is chosen for them.
+    let mut two = with_link(None, true);
+    two.targets.push(DirectoryLinkTarget {
+        uuid: Uuid::from_u128(0x62),
+        name: "other_idp".to_string(),
+    });
+    assert!(html(link_page(two, true), None).contains(r#"<option value="">Choose one</option>"#));
+
+    // Without a provider there is nothing to choose.
+    let mut none = with_link(None, true);
+    none.targets.clear();
+    let shown = html(link_page(none, true), None);
+    assert!(shown.contains("someone has to add an identity provider first"));
+    assert!(!shown.contains("linkModal"));
+}
+
+#[test]
+fn a_link_is_shown_and_can_be_taken_away() {
+    let shown = html(
+        link_page(with_link(Some(a_link()), true), true),
+        Some(Done::Saved),
+    );
+    for words in ["example_idp", "jonas@example.com", "248289761001", "Saved."] {
+        assert!(shown.contains(words), "{words}");
+    }
+    assert!(shown
+        .contains(r#"hx-post="/ui/api/admin/person/00000000-0000-0000-0000-000000000001/unlink""#));
+    assert!(shown.contains(r#"name="link" value="00000000-0000-0000-0000-000000000071""#));
+    // A link is never replaced.
+    assert!(!shown.contains(r#"id="linkModal""#));
+    // Only who can open the provider gets its address.
+    assert!(!shown.contains("/ui/admin/provider/"));
+    let opens = DirectoryLink {
+        opens: true,
+        ..a_link()
+    };
+    let shown = html(link_page(with_link(Some(opens), true), true), None);
+    assert!(shown.contains("/ui/admin/provider/00000000-0000-0000-0000-000000000061/view"));
+}
+
+#[test]
+fn a_link_by_rights() {
+    for link in [None, Some(a_link())] {
+        // Who can only read.
+        let shown = html(link_page(with_link(link.clone(), false), true), None);
+        assert!(shown.contains(r#"id="person-sign-in""#));
+        assert!(!shown.contains("hx-post") && !shown.contains("/ui/unlock"));
+        // Only the confirmation is missing.
+        let shown = html(link_page(with_link(link, true), false), None);
+        assert!(!shown.contains("hx-post") && shown.contains("/ui/unlock"));
+    }
+    // Who can't read links is not told that there is none.
+    let shown = html(page(person(all_rights()), true, true), None);
+    assert!(!shown.contains("person-sign-in") && !shown.contains("No identity provider"));
+}
+
+#[test]
+fn a_high_privilege_account_has_no_link() {
+    let high = |link, privileged| {
+        let mut page = link_page(with_link(link, true), privileged);
+        page.person.high_privilege = true;
+        html(page, None)
+    };
+    let shown = high(None, true);
+    assert!(shown.contains("An account with high privilege can't be linked to one."));
+    assert!(!shown.contains("hx-post"));
+    // There is nothing to unlock for.
+    assert!(!high(None, false).contains("/ui/unlock"));
+
+    // It was linked before. The link can still go.
+    let shown = high(Some(a_link()), true);
+    assert!(shown.contains("the server refuses this way to sign in"));
+    assert!(shown.contains("/unlink"));
+}
+
+#[test]
+fn the_link_form_needs_all_of_it() {
+    let form = || LinkForm {
+        provider: Uuid::from_u128(0x61).to_string(),
+        login_name: " jonas@example.com ".to_string(),
+        subject: " 248289761001 ".to_string(),
+    };
+    let new = form().entered().expect("valid");
+    assert_eq!(new.login_name, "jonas@example.com");
+    assert_eq!(new.subject, "248289761001");
+    for (form, words) in [
+        (
+            LinkForm {
+                provider: String::new(),
+                ..form()
+            },
+            "Choose an identity provider.",
+        ),
+        (
+            LinkForm {
+                login_name: " ".to_string(),
+                ..form()
+            },
+            "Enter the username at the provider.",
+        ),
+        (
+            LinkForm {
+                subject: " ".to_string(),
+                ..form()
+            },
+            "Enter the ID at the provider.",
+        ),
+    ] {
+        assert_eq!(form.entered().err(), Some(words));
+    }
+}
+
+#[test]
+fn a_link_is_text_and_not_markup() {
+    let link = DirectoryLink {
+        provider_name: EVIL.to_string(),
+        login_name: EVIL.to_string(),
+        subject: EVIL.to_string(),
+        ..a_link()
+    };
+    let shown = html(link_page(with_link(Some(link), true), true), None);
+    assert!(!shown.contains("<script>alert"));
+    let mut to_choose = with_link(None, true);
+    to_choose.targets[0].name = EVIL.to_string();
+    assert!(!html(link_page(to_choose, true), None).contains("<script>alert"));
 }

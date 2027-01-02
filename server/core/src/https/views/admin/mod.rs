@@ -20,6 +20,8 @@ pub(crate) mod oauth2;
 pub(crate) mod oauth2_new;
 pub(crate) mod people;
 pub(crate) mod persons;
+pub(crate) mod provider;
+pub(crate) mod provider_form;
 mod rule;
 pub(crate) mod rule_form;
 pub(crate) mod scim_target;
@@ -63,6 +65,10 @@ pub fn admin_router() -> Router<ServerState> {
             "/sign_in_policy/{policy_uuid}/edit",
             get(sign_in_policy_form::edit),
         )
+        .route("/providers", get(provider::list))
+        .route("/provider/new", get(provider_form::new))
+        .route("/provider/{provider_uuid}/view", get(provider::view))
+        .route("/provider/{provider_uuid}/edit", get(provider_form::edit))
         .route("/scim_targets", get(scim_target::list))
         .route("/scim_target/{target_uuid}/view", get(scim_target::view))
         .route("/server", get(server::view));
@@ -82,6 +88,8 @@ pub fn admin_api_router() -> Router<ServerState> {
         .route("/person/{person_uuid}/remove", post(people::delete))
         .route("/person/{person_uuid}/add_group", post(people::add_group))
         .route("/person/{person_uuid}/reset_link", post(people::reset_link))
+        .route("/person/{person_uuid}/link", post(people::link))
+        .route("/person/{person_uuid}/unlink", post(people::unlink))
         .route("/group/create", post(group::create))
         .route("/group/create_by_rule", post(rule_form::create))
         .route("/group/{group_uuid}", post(group::save))
@@ -115,6 +123,10 @@ pub fn admin_api_router() -> Router<ServerState> {
             "/sign_in_policy/{policy_uuid}/delete",
             post(sign_in_policy::delete),
         )
+        .route("/provider/create", post(provider_form::create))
+        .route("/provider/{provider_uuid}/edit", post(provider_form::save))
+        .route("/provider/{provider_uuid}/secret", post(provider::secret))
+        .route("/provider/{provider_uuid}/delete", post(provider::delete))
         .route("/scim_target/{target_uuid}/trial", post(scim_target::trial))
         .route(
             "/scim_target/{target_uuid}/enable",

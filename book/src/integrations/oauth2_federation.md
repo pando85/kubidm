@@ -190,6 +190,15 @@ then clear `token-introspect-endpoint`.
 
 `delete` asks for confirmation. A federation can't be deleted while accounts are linked to it: unlink them first.
 
+### In the web interface
+
+The same can be done under **Admin > Identity providers**, which shows for members of `idm_oauth2_client_admins`. The
+page of a provider also has the redirect URL to register there, and says how many people are linked. It doesn't say who,
+because these administrators may not see that. The client secret can be replaced there, but is never shown.
+
+If somebody else changed the provider while you had the form open, nothing is saved. Open it again to see the current
+values.
+
 ## Linking an account
 
 Members of `idm_oauth2_account_admins` (`idm_admin` is one) link persons:
@@ -207,6 +216,10 @@ kubidm person federation unlink alice --name idm_admin
 
 An existing link is never replaced. To change the federation or the subject, unlink first. `--subject` and
 `--login-name` are kept as typed, and may not start or end with whitespace or contain control characters.
+
+The same can be done in the web interface, on the page of a person under **Admin > People**, in the part **Signs in
+through**. Opening that page needs the right to read people, so `idm_oauth2_account_admins` alone isn't enough. The
+members of `idm_admins` have both. The web page also refuses a subject that another person is already linked with.
 
 `unlink` asks for confirmation, and also ends the sessions that were started through the link. It knows the link it
 showed by its credential ID (`oauth2_account_credential_uuid`), which `link` makes new each time: if the person was
