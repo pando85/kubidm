@@ -29,6 +29,8 @@
 #   scripts/test-kanidm-image-swap.sh
 
 set -Eeuo pipefail
+# shellcheck source=scripts/container-pull-lib.sh disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/container-pull-lib.sh"
 # Keep the original stdout/stderr: setup steps redirect into setup.log and the
 # error handler must still reach the console.
 exec 3>&1 4>&2
@@ -291,11 +293,12 @@ trap cleanup EXIT
 # ----------------------------------------------------------------------------
 # Docker / client helpers
 # ----------------------------------------------------------------------------
+# The one of container-pull-lib.sh, with PULL_POLICY.
 ensure_image() {
     local image="$1"
     case "${PULL_POLICY}" in
-        always) docker pull -q "${image}" ;;
-        missing) docker image inspect "${image}" >/dev/null 2>&1 || docker pull -q "${image}" ;;
+        always) pull_image "${image}" ;;
+        missing) docker image inspect "${image}" >/dev/null 2>&1 || pull_image "${image}" ;;
         never) docker image inspect "${image}" >/dev/null ;;
         *)
             echo "invalid PULL_POLICY=${PULL_POLICY}" >&2
@@ -888,6 +891,7 @@ s_preflight() {
     fi
     if [[ "${ENABLE_LDAP}" == "1" && -z "${LDAP_CLIENT_IMAGE}" ]]; then
         LDAP_CLIENT_IMAGE="kubidm-image-swap-ldap-client:local"
+        ensure_image "${LDAP_CLIENT_BASE_IMAGE}"
         printf 'FROM %s\nRUN apk add --no-cache openldap-clients\n' "${LDAP_CLIENT_BASE_IMAGE}" |
             docker build -q -t "${LDAP_CLIENT_IMAGE}" -
     elif [[ "${ENABLE_LDAP}" == "1" ]]; then

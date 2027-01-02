@@ -19,6 +19,9 @@ kubidmd domain upgrade-check -c /etc/kubidmd/server.toml   # every item must be 
   series (1.13 to 1.14, then 1.14 to 1.15). Read the release notes of every version you cross.
 - A `FAIL` of `upgrade-check` lists the entries to fix first. A future upgrade with an open `FAIL` will fail.
 - Downgrades are not possible: going back is restoring a backup with the old version, see [Roll back](#roll-back).
+- An upgrade to a new `MAJOR.MINOR` adds the members that built-in groups ship with again. If you removed one on
+  purpose, note it before and remove it again after: see
+  [default members of built-in groups](../migrating-from-kanidm.md#remove-default-members-again).
 
 ## Fix
 

@@ -46,6 +46,10 @@ options=(-o "$out")
 [ "$build" = 1 ] || options+=(--no-build)
 ./scripts/build-debian-packages.sh "${options[@]}" nss_kubidm pam_kubidm kubidm_unix_int
 
+# shellcheck source=scripts/container-pull-lib.sh disable=SC1091
+source scripts/container-pull-lib.sh
+ensure_image "$image"
+
 "$engine" run --rm -i \
     -v "$PWD/$out:/debs:ro" \
     -v "$PWD/$fixtures:/fixtures:ro" \
