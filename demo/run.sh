@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts the published server image three times on the same data, and takes pictures each time.
+# Starts the published server image four times on the same data, and takes pictures each time.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 data="$RUNNER_TEMP/data"
