@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::future::Future;
 use std::time::Duration;
 
 use reqwest::header::{HeaderValue, ACCEPT, CONTENT_TYPE, RETRY_AFTER};
@@ -305,14 +306,24 @@ impl ScimClient {
             })
     }
 
-    /// Every resource of `kind`, page by page.
-    pub async fn list<R: DeserializeOwned>(
+    /// Every resource of `kind`, page by page. `stop` is asked before each page, and what it
+    /// returns ends the listing.
+    pub async fn list<R, E, Fut>(
         &self,
         kind: ScimResourceType,
-    ) -> Result<Vec<R>, ScimClientError> {
+        stop: &impl Fn() -> Fut,
+    ) -> Result<Vec<R>, E>
+    where
+        R: DeserializeOwned,
+        E: From<ScimClientError>,
+        Fut: Future<Output = Option<E>>,
+    {
         let mut resources = Vec::new();
         let mut start_index: u64 = 1;
         for _ in 0..MAX_PAGES {
+            if let Some(stopped) = stop().await {
+                return Err(stopped);
+            }
             let mut url = self.url(kind, None)?;
             url.query_pairs_mut()
                 .append_pair("startIndex", &start_index.to_string())
@@ -328,12 +339,10 @@ impl ScimClient {
                 return Ok(resources);
             }
             if resources.len() >= MAX_LISTED {
-                return Err(ScimClientError::local("too many resources"));
+                return Err(ScimClientError::local("too many resources").into());
             }
         }
-        Err(ScimClientError::local(format!(
-            "the listing has more than {MAX_PAGES} pages"
-        )))
+        Err(ScimClientError::local(format!("the listing has more than {MAX_PAGES} pages")).into())
     }
 
     /// The `id` of the resource of `kind` whose `externalId` is `uuid`, if any.
@@ -416,22 +425,42 @@ impl ScimClient {
         }
     }
 
-    pub async fn list_users(&self) -> Result<Vec<ScimUserResource>, ScimClientError> {
-        self.list(ScimResourceType::Users).await
+    pub async fn list_users<E, Fut>(
+        &self,
+        stop: &impl Fn() -> Fut,
+    ) -> Result<Vec<ScimUserResource>, E>
+    where
+        E: From<ScimClientError>,
+        Fut: Future<Output = Option<E>>,
+    {
+        self.list(ScimResourceType::Users, stop).await
     }
 
-    pub async fn list_groups(&self) -> Result<Vec<ScimGroupResource>, ScimClientError> {
-        self.list(ScimResourceType::Groups).await
+    pub async fn list_groups<E, Fut>(
+        &self,
+        stop: &impl Fn() -> Fut,
+    ) -> Result<Vec<ScimGroupResource>, E>
+    where
+        E: From<ScimClientError>,
+        Fut: Future<Output = Option<E>>,
+    {
+        self.list(ScimResourceType::Groups, stop).await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn token() -> ScimBearerToken {
         ScimBearerToken::new("tok".to_string())
+    }
+
+    /// For a listing that nobody stops.
+    async fn to_the_end() -> Option<ScimClientError> {
+        None
     }
 
     /// A target that answers every request with `status` and `body`.
@@ -458,7 +487,11 @@ mod tests {
     async fn refusal(status: u16, body: String) -> String {
         let url = target(status, body).await;
         let client = ScimClient::new(&url, &secret()).expect("client");
-        client.list_users().await.expect_err("refused").to_string()
+        client
+            .list_users(&to_the_end)
+            .await
+            .expect_err("refused")
+            .to_string()
     }
 
     fn detail_body(detail: &str) -> String {
@@ -488,7 +521,7 @@ mod tests {
         });
         let url = Url::parse(&format!("http://{addr}/scim/v2")).expect("url");
         let client = ScimClient::new(&url, &secret()).expect("client");
-        let err = client.list_users().await.expect_err("refused");
+        let err = client.list_users(&to_the_end).await.expect_err("refused");
         assert_eq!(err.to_string(), format!("HTTP 403: {DETAIL_WITHHELD}"));
     }
 
@@ -578,7 +611,7 @@ mod tests {
         ] {
             let url = raw_target(response.clone()).await;
             let client = ScimClient::new(&url, &secret()).expect("client");
-            let err = client.list_users().await.expect_err("refused");
+            let err = client.list_users(&to_the_end).await.expect_err("refused");
             let shown = format!("{err} {err:?}");
             assert!(!shown.contains("s3cr3t"), "{response:?}: {shown}");
         }
@@ -622,7 +655,11 @@ mod tests {
         });
         let url = Url::parse(&format!("http://{addr}/hook-secret/scim")).expect("url");
         let client = ScimClient::new(&url, &secret()).expect("client");
-        let message = client.list_users().await.expect_err("closed").to_string();
+        let message = client
+            .list_users(&to_the_end)
+            .await
+            .expect_err("closed")
+            .to_string();
         assert!(message.starts_with("request failed"), "{message}");
         assert!(!message.contains("hook-secret"), "{message}");
     }
@@ -633,10 +670,10 @@ mod tests {
         let url = target(200, page.to_string()).await;
         let mut client = ScimClient::new(&url, &token()).expect("client");
         client.max_response_bytes = page.len();
-        assert_eq!(client.list_users().await.expect("list").len(), 0);
+        assert_eq!(client.list_users(&to_the_end).await.expect("list").len(), 0);
 
         client.max_response_bytes = page.len() - 1;
-        let err = client.list_users().await.expect_err("too large");
+        let err = client.list_users(&to_the_end).await.expect_err("too large");
         assert_eq!(err.status, None);
         assert!(err.message.contains("larger than"), "{err}");
     }
@@ -648,10 +685,28 @@ mod tests {
         let url = target(200, page.to_string()).await;
         let client = ScimClient::new(&url, &token()).expect("client");
         let err = client
-            .list::<serde_json::Value>(ScimResourceType::Users)
+            .list::<serde_json::Value, _, _>(ScimResourceType::Users, &to_the_end)
             .await
             .expect_err("endless");
         assert!(err.message.contains("pages"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_listing_stops_between_pages() {
+        let page = r#"{"totalResults":9999999,"Resources":[{}]}"#;
+        let url = target(200, page.to_string()).await;
+        let client = ScimClient::new(&url, &token()).expect("client");
+        let asked = AtomicUsize::new(0);
+        let stop = || {
+            let pages = asked.fetch_add(1, Ordering::Relaxed);
+            async move { (pages == 3).then(|| ScimClientError::local("stopped")) }
+        };
+        let err = client
+            .list::<serde_json::Value, _, _>(ScimResourceType::Users, &stop)
+            .await
+            .expect_err("stopped");
+        assert_eq!(err.message, "stopped");
+        assert_eq!(asked.load(Ordering::Relaxed), 4);
     }
 
     #[tokio::test]
@@ -659,7 +714,7 @@ mod tests {
         let detail = "x".repeat(MAX_ERROR_RESPONSE_BYTES);
         let url = target(400, format!(r#"{{"detail":"{detail}"}}"#)).await;
         let client = ScimClient::new(&url, &token()).expect("client");
-        let err = client.list_users().await.expect_err("refused");
+        let err = client.list_users(&to_the_end).await.expect_err("refused");
         assert_eq!(err.status, Some(400));
         assert_eq!(err.message, "Bad Request");
     }

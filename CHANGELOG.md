@@ -22,9 +22,31 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   policies. The page of an OAuth2 client lists its policies. A new policy only reports until you enforce it, and before
   that the page says who can't sign in any more, as far as the server can know. See
   [Managing policies](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#managing-policies)
+- Backups: after a change of the encryption key, the old ones can stay in the configuration as
+  `[[online_backup.encryption.previous_keys]]`. Restores, verifications and point-in-time recovery then open old backups
+  with them, also if the key was changed several times between the base backup and the target. Before, `recover` refused
+  that. New backups always use the current key. An old key that is missing only logs a warning until a restore needs it.
+  Keep each one as long as a backup or WAL segment that needs it. Older versions ignore the setting. `recover` refuses a
+  base backup of an older version that only a previous key opens, unless the new flag `--allow-previous-key-base` is
+  set. So take an online backup before the first change of the key after this upgrade: targets after it don't need the
+  flag. With base backups in S3, wait for the scheduled one. In the Helm chart it is
+  `config.onlineBackup.encryption.previousKeys`. See
+  [Previous Keys](https://pando85.github.io/kubidm/master/backup_and_restore.html#previous-keys)
+- Backups: the manifest of the WAL archive now lists the SHA-256 of every base backup. `recover` refuses a base backup
+  that was damaged or replaced. See
+  [The Sealed Manifest](https://pando85.github.io/kubidm/master/backup_and_restore.html#the-sealed-manifest)
+
+### Changed
+
+- Outbound SCIM: switching a target off, or to a trial, also stops a run that has already started. Before, it went on
+  for 10 minutes or longer. Only the change that is being sent at that moment can still arrive, and the next run after
+  switching on does the rest. See
+  [Outbound SCIM Provisioning](https://pando85.github.io/kubidm/master/integrations/scim_provisioning.html#in-the-web-interface)
 
 ### Fixed
 
+- Backups to S3: an `endpoint` that has a path but no `/` at the end, such as `https://example.com/storage/v1/s3`, now
+  works. Before, the name of the bucket was added without a `/` in between. This comes with an update of the AWS SDK
 - Web interface: the admin pages no longer offer to unlock in a session that can never be unlocked, for example after
   signing in with an external identity provider. The button led to an error. They now say that the session is read only
 

@@ -63,6 +63,7 @@ fn file_passphrase_encryption(
         key_derivation: fast_kdf(),
         key_identifier: key_identifier.map(str::to_string),
         passphrase_file: Some(passphrase_file.to_path_buf()),
+        previous_keys: Vec::new(),
     }
 }
 

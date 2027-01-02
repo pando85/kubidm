@@ -87,6 +87,16 @@ config:
       type: passphrase
       # Name of the key, recorded in every backup. Defaults to a fingerprint of a key, or to `passphrase`.
       keyIdentifier: ""
+      # Keys that were used before, to read the backups and WAL segments made with them
+      # ([[online_backup.encryption.previous_keys]]). New backups never use them. Keep a key here as long as a backup
+      # or segment that needs it is kept. A Secret that is missing does not stop the pod. Each entry takes the values
+      # the key had above:
+      #   - secret:
+      #       name: kubidm-backup-encryption-2026
+      #       key: passphrase # the default
+      #     type: passphrase # the default, or "key"
+      #     keyIdentifier: "" # leave it out if the key had none
+      previousKeys: []
     # Serve the backup metrics in the Prometheus text format on GET /metrics of the HTTPS port. Requires
     # onlineBackup.enabled.
     metrics:

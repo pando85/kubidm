@@ -6,8 +6,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use kubidm_proto::backup::{
-    is_encrypted_backup_name, PitrBaseBackup, PitrManifest, PitrServerUuidChange,
-    PitrTimelineBreak, WalSegment, PITR_MANIFEST_KEY,
+    is_encrypted_backup_name, BackupEncryptionConfig, PitrBaseBackup, PitrManifest,
+    PitrServerUuidChange, PitrTimelineBreak, WalSegment, PITR_MANIFEST_KEY,
 };
 use kubidm_proto::internal::OperationError;
 use kubidmd_lib::be::WalApplyReport;
@@ -26,6 +26,7 @@ use super::offline::{adopt_handed_over_bases, read_handed_over_bases};
 use super::settings::BaseLocation;
 use super::store::{PitrStore, SegmentKeys};
 use super::{blocking, PitrError, PitrLocation, PitrSettings};
+use crate::backup::artifact::{check_listed_base, ListedBase};
 use crate::backup::cli::RestoreStatus;
 use crate::backup::encryption::{is_encrypted_artifact, read_encryption_header, MAX_HEADER_LEN};
 use crate::backup::restore::{RestoreError, RestoreOutcome};
@@ -50,6 +51,26 @@ impl fmt::Display for RecoveryTargetSpec {
             RecoveryTargetSpec::Latest => write!(f, "latest"),
         }
     }
+}
+
+/// What the operator lets `recover` use although the current backup encryption key does not
+/// vouch for it. A base backup or segment with another checksum than the listed one is always
+/// refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoveryAllow {
+    /// A plain base backup or segment, and a manifest that is not sealed with that key.
+    pub unencrypted: bool,
+    /// A base backup that only a previous key opens and that the manifest has no checksum of.
+    /// The manifest itself still has to be authentic.
+    pub previous_key_base: bool,
+}
+
+impl RecoveryAllow {
+    /// What a recovery allows unless the operator says otherwise.
+    pub const NOTHING: Self = Self {
+        unencrypted: false,
+        previous_key_base: false,
+    };
 }
 
 /// The CID timestamp a target resolves to against a manifest.
@@ -627,10 +648,10 @@ pub async fn pitr_list_server_core(config: &Configuration, region: Option<&str>)
                 base.timestamp,
                 format_ts_rfc3339(base.watermark_ts),
                 base.server_version,
-                if is_encrypted_backup_name(&base.key) {
-                    "  (encrypted)"
-                } else {
-                    ""
+                match (is_encrypted_backup_name(&base.key), &base.checksum_sha256) {
+                    (true, Some(_)) => "  (encrypted)",
+                    (true, None) => "  (encrypted, no checksum)",
+                    (false, _) => "",
                 },
                 if base.server_version != env!("KUBIDM_PKG_SERIES") {
                     "  (another version, not restorable by this one)"
@@ -906,15 +927,22 @@ async fn base_key_identifier(path: &Path) -> Result<Option<String>, PitrError> {
     .await
 }
 
-/// Recovery decrypts the base backup and every segment with the one key of
-/// `[online_backup.encryption]`. A key rotated after the base backup was taken leaves
-/// segments sealed with the new key on top of a base or segments sealed with the old one,
-/// which no single key opens: such a plan is refused before anything is changed, naming
-/// the keys and the targets each of them can recover. `base_key` is the key of the base
+/// Refuse a plan that needs a key which is not configured, before anything is changed. A key
+/// changed after the base backup was taken leaves segments sealed with the new key on top of
+/// a base or segments sealed with the old one, and recovery needs every one of them, from
+/// `[online_backup.encryption]` and its `previous_keys`. `base_key` is the key of the base
 /// backup when it is known and encrypted.
-fn refuse_mixed_keys(plan: &RecoveryPlan, base_key: Option<&str>) -> Result<(), PitrError> {
+///
+/// Only what the identifiers tell is checked: a configured key without one may be any key,
+/// so it stands for one unknown identifier. Whether the keys really fit shows when the
+/// segments are decrypted, which changes nothing either.
+fn refuse_missing_keys(
+    plan: &RecoveryPlan,
+    base_key: Option<&str>,
+    encryption: &BackupEncryptionConfig,
+) -> Result<(), PitrError> {
     let base = base_key.map(|key| (key, format!("base backup {}", plan.base.key)));
-    let mut sealed = base
+    let sealed: Vec<(&str, String)> = base
         .into_iter()
         .chain(plan.segments.iter().filter_map(|segment| {
             segment.encryption_key.as_deref().map(|key| {
@@ -927,28 +955,52 @@ fn refuse_mixed_keys(plan: &RecoveryPlan, base_key: Option<&str>) -> Result<(), 
                     ),
                 )
             })
-        }));
-    let Some((first_key, first)) = sealed.next() else {
+        }))
+        .collect();
+    let Some((first_key, first)) = sealed.first() else {
         return Ok(());
     };
-    let Some((other_key, other)) = sealed.find(|(key, _)| *key != first_key) else {
+    // With a single key, decrypting says more than the identifiers do.
+    let Some((other_key, other)) = sealed.iter().find(|(key, _)| key != first_key) else {
         return Ok(());
     };
+
+    let configured: Vec<Option<&str>> = std::iter::once(encryption.key_identifier.as_deref())
+        .chain(
+            encryption
+                .previous_keys
+                .iter()
+                .map(|key| key.key_identifier.as_deref()),
+        )
+        .collect();
+    let unnamed: BTreeSet<&str> = sealed
+        .iter()
+        .map(|(key, _)| *key)
+        .filter(|key| !configured.contains(&Some(*key)))
+        .collect();
+    let without_identifier = configured.iter().filter(|id| id.is_none()).count();
+    if unnamed.len() <= without_identifier {
+        return Ok(());
+    }
+
     let rotated_at = plan
         .segments
         .iter()
-        .find(|segment| segment.encryption_key.as_deref() == Some(other_key))
+        .find(|segment| segment.encryption_key.as_deref() == Some(*other_key))
         .map(|segment| format_ts_rfc3339(segment.start_ts))
         .unwrap_or_else(|| "the rotation".to_string());
+    let unnamed: Vec<String> = unnamed.iter().map(|key| format!("'{key}'")).collect();
     Err(PitrError::Encryption(format!(
         "recovering to {} needs more than one encryption key: {first} is sealed with key \
          '{first_key}' and {other} with key '{other_key}', because the key was changed after \
-         base backup {} was taken. A recovery decrypts with the one key of \
-         [online_backup.encryption]: recover with key '{first_key}' to a target before \
-         {rotated_at}, or with key '{other_key}' to a target at or after the watermark of a \
-         base backup taken with it",
+         base backup {} was taken. Not all of them are configured: no configured \
+         key_identifier is {}, and {without_identifier} of the configured keys have no \
+         key_identifier. Add each missing key to [[online_backup.encryption.previous_keys]]. \
+         Without them, recover with key '{first_key}' to a target before {rotated_at}, or with \
+         key '{other_key}' to a target at or after the watermark of a base backup taken with it",
         format_ts_rfc3339(plan.target.ts),
         plan.base.key,
+        unnamed.join(" or "),
     )))
 }
 
@@ -1008,6 +1060,15 @@ fn print_plan(
     );
 }
 
+/// Whether the recovery may refuse `base` for having no checksum, see
+/// [`BackupOpenError::PreviousKeyWithoutChecksum`]. Only decrypting it tells which key opens it.
+fn may_need_previous_key_base(base: &PitrBaseBackup, encryption: &BackupEncryptionConfig) -> bool {
+    encryption.enabled
+        && !encryption.previous_keys.is_empty()
+        && base.checksum_sha256.is_none()
+        && is_encrypted_backup_name(&base.key)
+}
+
 /// `ts` as a CID that `--target-cid` accepts (`<nanoseconds>-<server uuid>`), on the
 /// server the archive belongs to.
 pub fn target_cid(manifest: &PitrManifest, ts: Duration) -> String {
@@ -1023,14 +1084,14 @@ pub fn target_cid(manifest: &PitrManifest, ts: Duration) -> String {
 /// `verify-backup --level full` does, and the history after the recovered point is
 /// recorded as abandoned in the manifest. `dry_run` prints the plan and changes nothing.
 ///
-/// With encryption enabled, a plain base backup or segment is refused unless
-/// `allow_unencrypted` is set: neither it nor the manifest that lists it is authenticated.
+/// With encryption enabled, what the current key does not vouch for is refused unless `allow`
+/// says otherwise, see [`RecoveryAllow`].
 pub async fn pitr_recover_server_core(
     config: &Configuration,
     target: &RecoveryTargetSpec,
     dry_run: bool,
     region: Option<&str>,
-    allow_unencrypted: bool,
+    allow: RecoveryAllow,
 ) -> Result<RecoveryOutcome, PitrError> {
     // A recovery replaces the database and takes over the journals of the WAL directory: it
     // never runs next to a server archiving into it, and nothing archives into it while it
@@ -1046,7 +1107,7 @@ pub async fn pitr_recover_server_core(
     let mut opened = open_archive(config, region).await?;
     let manifest_state =
         std::mem::replace(&mut opened.manifest_state, Ok(ManifestState::Authentic))?;
-    let trust_manifest = accept_manifest(manifest_state, allow_unencrypted)?;
+    let trust_manifest = accept_manifest(manifest_state, allow.unencrypted)?;
     let plan = plan_recovery(&opened.manifest, target)?;
 
     if plan.base.server_version != env!("KUBIDM_PKG_SERIES") {
@@ -1058,21 +1119,40 @@ pub async fn pitr_recover_server_core(
         )));
     }
 
-    // Before any segment is read: after a key rotation, no single key may open the base
-    // and the segments the plan needs. A local base is checked here, so that a dry run
-    // reports it too; an S3 base once it is downloaded.
+    // A base that is not the one the manifest lists is refused, whatever key it has. Restoring
+    // it checks the bytes that are read then; this tells it before any other work, and a dry
+    // run too.
+    if let BaseLocation::Local(dir) = &opened.settings.bases {
+        check_local_base(&dir.join(&plan.base.key), &plan.base).await?;
+    }
+
+    // Before any segment is read: after a key rotation, the plan may need a key that is not
+    // configured. A local base is checked here, so that a dry run reports it too; an S3 base
+    // once it is downloaded.
     let local_base_key = match &opened.settings.bases {
         BaseLocation::Local(dir) => base_key_identifier(&dir.join(&plan.base.key)).await?,
         BaseLocation::S3(_) => None,
     };
-    refuse_mixed_keys(&plan, local_base_key.as_deref())?;
+    refuse_missing_keys(
+        &plan,
+        local_base_key.as_deref(),
+        &opened.settings.encryption,
+    )?;
 
     // Reading segments changes nothing, so the dry run can report the exact record count.
-    let replay = load_records(&opened, &plan, allow_unencrypted).await?;
+    let replay = load_records(&opened, &plan, allow.unencrypted).await?;
     let record_count = replay.total;
     let recovered_ts = replay.last_ts.unwrap_or(plan.base.watermark_ts);
     let recovered_cid = target_cid(&opened.manifest, recovered_ts);
     print_plan(&opened, &plan, &replay, recovered_ts);
+    if !allow.previous_key_base
+        && may_need_previous_key_base(&plan.base, &opened.settings.encryption)
+    {
+        eprintln!(
+            "  Note:         the manifest has no checksum of the base backup. If only a previous \
+             key opens it, the recovery refuses it without --allow-previous-key-base"
+        );
+    }
 
     if dry_run {
         eprintln!("Dry run: no changes were made.");
@@ -1095,7 +1175,11 @@ pub async fn pitr_recover_server_core(
 
     let base = opened.settings.bases.fetch(&plan.base).await?;
     if matches!(opened.settings.bases, BaseLocation::S3(_)) {
-        refuse_mixed_keys(&plan, base_key_identifier(base.path()).await?.as_deref())?;
+        refuse_missing_keys(
+            &plan,
+            base_key_identifier(base.path()).await?.as_deref(),
+            &opened.settings.encryption,
+        )?;
     }
 
     let entry_count = replay.latest.len();
@@ -1107,8 +1191,12 @@ pub async fn pitr_recover_server_core(
     let committed = crate::backup::restore::restore_and_replay_commit(
         config,
         base.path(),
+        Some(ListedBase {
+            base: &plan.base,
+            allow_previous_key: allow.previous_key_base,
+        }),
         replay.into_records(),
-        allow_unencrypted,
+        allow.unencrypted,
     )
     .await
     .map_err(|err| {
@@ -1204,9 +1292,30 @@ fn accept_manifest(state: ManifestState, allow_unencrypted: bool) -> Result<bool
     error!(
         "The PITR manifest is not authenticated, so what it lists may have been changed. Use \
          the key it was sealed with, the last version of the manifest the server wrote, or a \
-         region. --allow-unencrypted uses it as it is"
+         region. The seal is only checked with the current key of [online_backup.encryption], \
+         never with previous_keys: if the server changed the archive last before the key was \
+         changed, configure the key of that time as the current one for this recovery, and the \
+         other keys as previous_keys. Never do that with a key that may have leaked, unless you \
+         know that nobody changed the archive: whoever has the key can seal another manifest. \
+         --allow-unencrypted uses the manifest as it is, without any check of the seal"
     );
     Err(err)
+}
+
+/// Refuse a local base backup whose content is not what the manifest lists. Fetching it
+/// reports one that is not there.
+async fn check_local_base(path: &Path, base: &PitrBaseBackup) -> Result<(), PitrError> {
+    let path = path.to_path_buf();
+    let listed = base.clone();
+    let checked = blocking(move || Ok(check_listed_base(&path, &listed))).await?;
+    match checked {
+        Err(BackupOpenError::Io { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
+            Ok(())
+        }
+        checked => checked.map_err(|err| base_restore_error(&base.key, RestoreError::Open(err))),
+    }
 }
 
 /// Why the base backup `key` could not be restored: a base that the configured key does not
@@ -1233,6 +1342,18 @@ fn base_restore_error(key: &str, err: RestoreError) -> PitrError {
         }
         RestoreError::Open(err @ BackupOpenError::PlainUnderEncryptedName { .. }) => {
             PitrError::NotRecoverable(format!("base backup {key}: {err}"))
+        }
+        RestoreError::Open(err @ BackupOpenError::ChecksumMismatch { .. }) => {
+            PitrError::NotRecoverable(format!(
+                "base backup {key}: {err}. Use another copy of it (--region), or an earlier \
+                 base backup with an earlier target"
+            ))
+        }
+        RestoreError::Open(err @ BackupOpenError::PreviousKeyWithoutChecksum { .. }) => {
+            PitrError::NotRecoverable(format!(
+                "base backup {key}: {err}. If you know that nobody did, run the command again \
+                 with --allow-previous-key-base"
+            ))
         }
     }
 }
@@ -1508,7 +1629,7 @@ mod tests {
     use std::fs;
     use std::sync::{Arc, Mutex};
 
-    use kubidm_proto::backup::{BackupEncryptionConfig, WalArchiveConfig};
+    use kubidm_proto::backup::{PreviousBackupKey, WalArchiveConfig};
     use kubidmd_lib::be::SharedWalArchiver;
     use kubidmd_lib::repl::cid::Cid;
     use kubidmd_lib::repl::wal::{WalArchiver, WalOperationRecord};
@@ -1518,11 +1639,24 @@ mod tests {
     use super::super::{BaseLocation, PitrArchive, PitrLocation};
     use crate::backup::{is_encrypted_artifact, read_encryption_header};
 
-    /// Recovery decrypts with one key: a plan that needs two, because the key was rotated
-    /// after the base backup, is refused naming both, and a single key, or plain data next
-    /// to it, is not.
+    /// A plan that needs a key which is not configured, because the key was rotated after the
+    /// base backup, is refused naming the keys. A single key, plain data next to it, and a
+    /// plan whose keys are all configured are not.
     #[test]
-    fn test_plans_needing_more_than_one_key_are_refused() {
+    fn test_plans_needing_a_key_that_is_not_configured_are_refused() {
+        let keys = |current: Option<&str>, previous: &[Option<&str>]| BackupEncryptionConfig {
+            enabled: true,
+            key_identifier: current.map(str::to_string),
+            previous_keys: previous
+                .iter()
+                .map(|id| PreviousBackupKey {
+                    key_identifier: id.map(str::to_string),
+                    ..PreviousBackupKey::default()
+                })
+                .collect(),
+            ..BackupEncryptionConfig::default()
+        };
+        let only_a = keys(Some("key-a"), &[]);
         let sealed = |key: Option<&str>, mut segment: WalSegment| {
             segment.encryption_key = key.map(str::to_string);
             segment
@@ -1541,12 +1675,12 @@ mod tests {
             sealed(Some("key-a"), segment("s2", 210, 300)),
             sealed(Some("key-a"), segment("s3", 310, 400)),
         ]);
-        assert!(refuse_mixed_keys(&one_key, None).is_ok());
-        assert!(refuse_mixed_keys(&one_key, Some("key-a")).is_ok());
-        assert!(refuse_mixed_keys(&plan(Vec::new()), Some("key-a")).is_ok());
+        assert!(refuse_missing_keys(&one_key, None, &only_a).is_ok());
+        assert!(refuse_missing_keys(&one_key, Some("key-a"), &only_a).is_ok());
+        assert!(refuse_missing_keys(&plan(Vec::new()), Some("key-a"), &only_a).is_ok());
 
         // The base was sealed with the previous key.
-        match refuse_mixed_keys(&one_key, Some("key-0")) {
+        match refuse_missing_keys(&one_key, Some("key-0"), &only_a) {
             Err(PitrError::Encryption(msg)) => {
                 assert!(
                     msg.contains("base backup backup-1 is sealed with key 'key-0'"),
@@ -1554,6 +1688,14 @@ mod tests {
                 );
                 assert!(msg.contains("segment s2"), "{msg}");
                 assert!(msg.contains("with key 'key-a'"), "{msg}");
+                assert!(
+                    msg.contains("no configured key_identifier is 'key-0',"),
+                    "{msg}"
+                );
+                assert!(
+                    msg.contains("[[online_backup.encryption.previous_keys]]"),
+                    "{msg}"
+                );
                 assert!(
                     msg.contains(&format!(
                         "to a target before {}",
@@ -1571,7 +1713,7 @@ mod tests {
             segment("s2", 210, 300),
             sealed(Some("key-b"), segment("s3", 310, 400)),
         ]);
-        match refuse_mixed_keys(&rotated, None) {
+        match refuse_missing_keys(&rotated, None, &keys(None, &[])) {
             Err(PitrError::Encryption(msg)) => {
                 assert!(msg.contains("segment s1"), "{msg}");
                 assert!(msg.contains("segment s3"), "{msg}");
@@ -1581,6 +1723,21 @@ mod tests {
                 );
             }
             other => panic!("expected an encryption error, got {other:?}"),
+        }
+
+        // Three keys: every one has to be configured. A key without an identifier may be one
+        // of them, but not two.
+        for (encryption, accepted) in [
+            (keys(Some("key-b"), &[Some("key-a"), Some("key-0")]), true),
+            (keys(Some("key-b"), &[Some("key-0")]), false),
+            (keys(Some("key-c"), &[Some("key-a"), Some("key-0")]), false),
+            (keys(Some("key-b"), &[None, Some("key-0")]), true),
+            (keys(Some("key-b"), &[None, None]), true),
+            (keys(Some("key-b"), &[None]), false),
+            (keys(None, &[Some("key-a"), Some("key-0")]), true),
+        ] {
+            let result = refuse_missing_keys(&rotated, Some("key-0"), &encryption);
+            assert_eq!(result.is_ok(), accepted, "{encryption}: {result:?}");
         }
     }
 
@@ -1708,15 +1865,26 @@ mod tests {
             lock_wal_dir(&config).await,
             Err(PitrError::Wal(kubidmd_lib::repl::wal::WalError::Locked(_)))
         ));
-        let dry = pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, true, None, false)
-            .await
-            .unwrap();
+        let dry = pitr_recover_server_core(
+            &config,
+            &RecoveryTargetSpec::Latest,
+            true,
+            None,
+            RecoveryAllow::NOTHING,
+        )
+        .await
+        .unwrap();
         assert!(dry.dry_run);
         assert!(pitr_list_server_core(&config, None).await);
 
-        let refused =
-            pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, false, None, false)
-                .await;
+        let refused = pitr_recover_server_core(
+            &config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            RecoveryAllow::NOTHING,
+        )
+        .await;
         assert!(
             matches!(&refused, Err(PitrError::Wal(err)) if err.to_string().contains("Stop the server")),
             "{refused:?}"
@@ -1729,9 +1897,14 @@ mod tests {
 
         // Once the server stopped, the recovery runs, up to the base that is not one.
         drop(server);
-        let failed =
-            pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, false, None, false)
-                .await;
+        let failed = pitr_recover_server_core(
+            &config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            RecoveryAllow::NOTHING,
+        )
+        .await;
         assert!(
             matches!(&failed, Err(err) if !matches!(err, PitrError::Wal(_))),
             "{failed:?}"
@@ -2046,6 +2219,38 @@ mod tests {
     }
 
     #[test]
+    fn test_a_plan_tells_that_its_base_may_need_the_flag() {
+        let named = |key: &str, checksum: Option<&str>| PitrBaseBackup {
+            checksum_sha256: checksum.map(str::to_string),
+            ..base(key, 100)
+        };
+        let encrypted = "backup-2024-01-01T00:00:00Z.json.gz.enc";
+        let plain = "backup-2024-01-01T00:00:00Z.json.gz";
+        let one_key = fast_encryption(Path::new("/passphrase"));
+        let two_keys = BackupEncryptionConfig {
+            previous_keys: vec![Default::default()],
+            ..one_key.clone()
+        };
+        let disabled = BackupEncryptionConfig {
+            enabled: false,
+            ..two_keys.clone()
+        };
+        for (base, encryption, expected) in [
+            (named(encrypted, None), &two_keys, true),
+            (named(encrypted, Some(BASE_CHECKSUM)), &two_keys, false),
+            (named(plain, None), &two_keys, false),
+            (named(encrypted, None), &one_key, false),
+            (named(encrypted, None), &disabled, false),
+        ] {
+            assert_eq!(
+                may_need_previous_key_base(&base, encryption),
+                expected,
+                "{base:?}"
+            );
+        }
+    }
+
+    #[test]
     fn test_base_restore_error_names_the_base_and_the_cause() {
         use crate::backup::BackupEncryptionError;
 
@@ -2087,6 +2292,28 @@ mod tests {
         };
         match base_restore_error(key, RestoreError::Open(replaced)) {
             PitrError::NotRecoverable(msg) => assert!(!msg.contains("--allow"), "{msg}"),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        let mismatch = BackupOpenError::ChecksumMismatch {
+            name: key.to_string(),
+            expected: "aa".to_string(),
+            actual: "bb".to_string(),
+        };
+        match base_restore_error(key, RestoreError::Open(mismatch)) {
+            PitrError::NotRecoverable(msg) => assert!(!msg.contains("--allow"), "{msg}"),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        // An older manifest can't tell whether it was replaced.
+        let unlisted = BackupOpenError::PreviousKeyWithoutChecksum {
+            key_identifier: "old-key".to_string(),
+        };
+        match base_restore_error(key, RestoreError::Open(unlisted)) {
+            PitrError::NotRecoverable(msg) => assert!(
+                msg.contains("old-key")
+                    && msg.contains("--allow-previous-key-base")
+                    && !msg.contains("--allow-unencrypted"),
+                "{msg}"
+            ),
             other => panic!("expected a refusal, got {other:?}"),
         }
         let missing = BackupOpenError::Io {
@@ -2164,13 +2391,14 @@ mod tests {
         // Before encryption is enabled: a base and a plain segment, kept as it is.
         let plain_archive = PitrArchive::new(plain_settings.clone(), archiver.clone());
         let key = "backup-2024-01-01T00:00:00Z.json.gz.enc";
-        fs::write(backup_dir.join(key), b"base").unwrap();
+        fs::write(backup_dir.join(key), b"{}").unwrap();
         plain_archive
             .register_base_backup_at(
                 Duration::from_secs(1000),
                 &bases,
                 key,
                 "2024-01-01T00:00:00Z",
+                BASE_CHECKSUM,
                 &report(1000, server),
             )
             .await

@@ -570,6 +570,7 @@ fn test_s3_replication_of_encrypted_backups() {
             },
             key_identifier: Some("replicated-key".to_string()),
             passphrase_file: Some(passphrase_file),
+            previous_keys: Vec::new(),
         };
 
         // a. One encrypted backup through the production S3 backup path, replicated.

@@ -7,8 +7,9 @@
 # filesystem, the generated server.toml at /config (or, for value sets that bring
 # their own configuration, ci/upstream-server.toml at /config or /data/server.toml),
 # a certificate at /tls when the StatefulSet mounts one, the metrics token at
-# /metrics-token, the backup encryption secret at /backup-encryption and the branding
-# images at /branding when mounted, and every literal environment variable of the pod.
+# /metrics-token, the backup encryption secret at /backup-encryption, the previous ones
+# at /backup-encryption-previous and the branding images at /branding when mounted, and
+# every literal environment variable of the pod.
 #
 #   KUBIDM_SERVER_IMAGE  image to test (default ghcr.io/pando85/kubidmd:devel)
 #   CHART                chart directory (default charts/kubidm)
@@ -90,6 +91,14 @@ for values in "${CHART}"/ci/*-values.yaml; do
         echo "configtest backup encryption secret" >"${run_dir}/backup-encryption/secret"
         chmod 0444 "${run_dir}/backup-encryption/secret"
         args+=(--mount "type=bind,src=${run_dir}/backup-encryption,dst=/backup-encryption,readonly")
+    fi
+    if mounted /backup-encryption-previous; then
+        mkdir -p "${run_dir}/backup-encryption-previous"
+        while IFS= read -r file; do
+            echo "configtest previous secret ${file}" >"${run_dir}/backup-encryption-previous/${file}"
+            chmod 0444 "${run_dir}/backup-encryption-previous/${file}"
+        done < <(sts '.spec.template.spec.volumes[] | select(.name == "backup-encryption-previous") | .projected.sources[].secret.items[].path')
+        args+=(--mount "type=bind,src=${run_dir}/backup-encryption-previous,dst=/backup-encryption-previous,readonly")
     fi
     if mounted /branding; then
         mkdir -p "${run_dir}/branding"

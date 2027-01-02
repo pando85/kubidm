@@ -18,12 +18,12 @@ use aws_sdk_s3::Client as SdkClient;
 use kubidm_client::KubidmClient;
 use kubidm_proto::backup::{
     is_encrypted_backup_name, BackupCompression, BackupEncryptionConfig, EncryptionKeySource,
-    KeyDerivationParams, PitrManifest, ReplicationConfig, ReplicationRegionConfig, S3Config,
-    WalArchiveConfig, WalJournalMode, PITR_MANIFEST_KEY,
+    KeyDerivationParams, PitrManifest, PreviousBackupKey, ReplicationConfig,
+    ReplicationRegionConfig, S3Config, WalArchiveConfig, WalJournalMode, PITR_MANIFEST_KEY,
 };
 use kubidmd_core::backup::pitr::{
     check_wal_replication, pitr_list_server_core, pitr_recover_server_core, PitrArchive, PitrError,
-    PitrSettings, RecoveryTargetSpec, RegionManifestState, HANDED_OVER_BASES_DIR,
+    PitrSettings, RecoveryAllow, RecoveryTargetSpec, RegionManifestState, HANDED_OVER_BASES_DIR,
 };
 use kubidmd_core::backup::{is_encrypted_artifact, MIN_KDF_M_COST};
 use kubidmd_core::config::{Configuration, OnlineBackup};
@@ -205,7 +205,7 @@ fn test_pitr_local_recover_to_time_and_latest() {
             &RecoveryTargetSpec::Time("2000-01-01T00:00:00Z".to_string()),
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await;
         assert!(
@@ -222,7 +222,7 @@ fn test_pitr_local_recover_to_time_and_latest() {
             &RecoveryTargetSpec::Time(target.clone()),
             true,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Dry run failed");
@@ -243,7 +243,7 @@ fn test_pitr_local_recover_to_time_and_latest() {
             &RecoveryTargetSpec::Cid(dry.recovered_cid.clone()),
             true,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Dry run to the printed CID failed");
@@ -258,7 +258,7 @@ fn test_pitr_local_recover_to_time_and_latest() {
             &RecoveryTargetSpec::Time(target),
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         ))
         .await
         .expect("Recovery to the target time failed");
@@ -284,7 +284,7 @@ fn test_pitr_local_recover_to_time_and_latest() {
             &RecoveryTargetSpec::Latest,
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery to the latest point failed");
@@ -387,7 +387,7 @@ fn unclean_stop_loses_nothing(mode: WalJournalMode) {
             &RecoveryTargetSpec::Latest,
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery to the latest point failed");
@@ -458,7 +458,7 @@ fn test_pitr_recover_after_an_unclean_stop_includes_the_journal_without_a_start(
             &RecoveryTargetSpec::Latest,
             true,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Dry run of the recovery failed");
@@ -471,7 +471,7 @@ fn test_pitr_recover_after_an_unclean_stop_includes_the_journal_without_a_start(
             &RecoveryTargetSpec::Time("1970-01-01T00:00:00Z".to_string()),
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await;
         assert!(
@@ -489,7 +489,7 @@ fn test_pitr_recover_after_an_unclean_stop_includes_the_journal_without_a_start(
             &RecoveryTargetSpec::Latest,
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery to the latest point failed");
@@ -573,7 +573,7 @@ fn test_pitr_unclean_stop_leaves_a_gap_recovery_does_not_cross() {
             &RecoveryTargetSpec::Time(now_rfc3339()),
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await;
         assert!(
@@ -590,7 +590,7 @@ fn test_pitr_unclean_stop_leaves_a_gap_recovery_does_not_cross() {
             &RecoveryTargetSpec::Latest,
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery to the latest point before the gap failed");
@@ -688,7 +688,7 @@ fn test_pitr_history_written_without_archiving_is_a_gap_recovery_does_not_cross(
             &RecoveryTargetSpec::Time(target),
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await;
         assert!(
@@ -705,7 +705,7 @@ fn test_pitr_history_written_without_archiving_is_a_gap_recovery_does_not_cross(
             &RecoveryTargetSpec::Latest,
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery to the latest point before the gap failed");
@@ -752,7 +752,7 @@ fn test_pitr_recover_and_restore_refuse_while_the_server_runs() {
             &RecoveryTargetSpec::Latest,
             true,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("A dry run runs next to the server");
@@ -762,7 +762,7 @@ fn test_pitr_recover_and_restore_refuse_while_the_server_runs() {
             &RecoveryTargetSpec::Latest,
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await;
         assert!(
@@ -782,7 +782,7 @@ fn test_pitr_recover_and_restore_refuse_while_the_server_runs() {
             &RecoveryTargetSpec::Latest,
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery once the server stopped failed");
@@ -857,7 +857,7 @@ fn test_pitr_dbscan_repairs_are_gaps_recovery_does_not_cross() {
             &RecoveryTargetSpec::Time(now_rfc3339()),
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await;
         assert!(
@@ -872,7 +872,7 @@ fn test_pitr_dbscan_repairs_are_gaps_recovery_does_not_cross() {
             &RecoveryTargetSpec::Latest,
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery to the latest point before the repairs failed");
@@ -907,7 +907,7 @@ fn test_pitr_dbscan_repairs_are_gaps_recovery_does_not_cross() {
             &RecoveryTargetSpec::Latest,
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery from the base taken after the repairs failed");
@@ -986,7 +986,7 @@ fn test_pitr_manual_backup_in_the_base_directory_is_a_base() {
             &RecoveryTargetSpec::Latest,
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery from the manual backup failed");
@@ -1104,7 +1104,7 @@ fn test_pitr_s3_recover_on_a_new_host() {
             &RecoveryTargetSpec::Time(target),
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery from S3 to the target time failed");
@@ -1125,7 +1125,7 @@ fn test_pitr_s3_recover_on_a_new_host() {
             &RecoveryTargetSpec::Latest,
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery from S3 to the latest point failed");
@@ -1158,6 +1158,7 @@ fn pitr_encryption(dir: &Path) -> BackupEncryptionConfig {
         },
         key_identifier: Some(PITR_KEY_ID.to_string()),
         passphrase_file: Some(passphrase_file),
+        previous_keys: Vec::new(),
     }
 }
 
@@ -1234,7 +1235,7 @@ fn test_pitr_local_encrypted_base_and_wal_recover() {
             &RecoveryTargetSpec::Time(target.clone()),
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await;
         assert!(
@@ -1250,7 +1251,7 @@ fn test_pitr_local_encrypted_base_and_wal_recover() {
             &RecoveryTargetSpec::Time(target),
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery of the encrypted archive failed");
@@ -1272,8 +1273,12 @@ fn test_pitr_local_encrypted_base_and_wal_recover() {
             .pop();
         std::fs::write(&manifest_path, changed.to_string()).expect("Failed to write the manifest");
         let latest = RecoveryTargetSpec::Latest;
-        let dry_run = |allow_unencrypted| {
-            pitr_recover_server_core(&recovered_config, &latest, true, None, allow_unencrypted)
+        let dry_run = |unencrypted| {
+            let allow = RecoveryAllow {
+                unencrypted,
+                ..RecoveryAllow::NOTHING
+            };
+            pitr_recover_server_core(&recovered_config, &latest, true, None, allow)
         };
         let refused = boxed(|| dry_run(false)).await;
         assert!(
@@ -1284,6 +1289,395 @@ fn test_pitr_local_encrypted_base_and_wal_recover() {
             .await
             .expect("The operator accepted the changed manifest");
     });
+}
+
+/// The passphrase is changed twice between the base backup and the target, each time with a
+/// restart of the server. The first two have no identifier, so both are called the same.
+#[test]
+fn test_pitr_recovers_across_two_key_rotations() {
+    const USER_FIRST_KEY: &str = "pitr_user_first_key";
+    const USER_SECOND_KEY: &str = "pitr_user_second_key";
+    const THIRD_KEY_ID: &str = "pitr-third-key";
+
+    run(Box::pin(async {
+        let workdir = tempfile::tempdir().expect("Failed to create workdir");
+        let backup_dir = workdir.path().join("backups");
+        let wal_dir = workdir.path().join("wal");
+        std::fs::create_dir(&backup_dir).expect("Failed to create backup directory");
+        let passphrase_file = |name: &str| workdir.path().join(format!("{name}.passphrase"));
+        for name in ["first", "second", "third"] {
+            std::fs::write(
+                passphrase_file(name),
+                format!("the {name} passphrase of this test\n"),
+            )
+            .expect("Failed to write a passphrase");
+        }
+        let with_keys = |db: &str, current: &str, previous: &[&str]| {
+            let encryption = BackupEncryptionConfig {
+                key_identifier: (current == "third").then(|| THIRD_KEY_ID.to_string()),
+                passphrase_file: Some(passphrase_file(current)),
+                previous_keys: previous
+                    .iter()
+                    .map(|name| PreviousBackupKey {
+                        passphrase_file: Some(passphrase_file(name)),
+                        ..PreviousBackupKey::default()
+                    })
+                    .collect(),
+                ..pitr_encryption(workdir.path())
+            };
+            with_encryption(
+                pitr_config(&workdir.path().join(db), &backup_dir, &wal_dir, None),
+                &encryption,
+            )
+        };
+
+        // The base backup and some history under the first key.
+        let mut env = boxed(|| setup_async_test(with_keys("source.db", "first", &[]))).await;
+        boxed(|| populate(&env)).await;
+        env.core_handle
+            .trigger_configured_online_backup()
+            .await
+            .expect("Online backup failed");
+        env.rsclient
+            .idm_person_account_create(USER_FIRST_KEY, "First key")
+            .await
+            .expect("Failed to create the person under the first key");
+        env.core_handle.shutdown().await;
+
+        // More history under the second key, without another base backup.
+        let mut env =
+            boxed(|| setup_async_test(with_keys("source.db", "second", &["first"]))).await;
+        login_put_admin_idm_admins(&env.rsclient).await;
+        env.rsclient
+            .idm_person_account_create(USER_SECOND_KEY, "Second key")
+            .await
+            .expect("Failed to create the person under the second key");
+        env.core_handle.shutdown().await;
+
+        // And under the third. A previous key that is not there does not matter to a server
+        // that archives its history.
+        let env =
+            boxed(|| setup_async_test(with_keys("source.db", "third", &["second", "gone"]))).await;
+        login_put_admin_idm_admins(&env.rsclient).await;
+        let target = RecoveryTargetSpec::Time(boxed(|| write_history(env)).await);
+
+        let manifest = read_manifest(&wal_dir.join(PITR_MANIFEST_KEY));
+        for name in ["passphrase", THIRD_KEY_ID] {
+            assert!(
+                manifest
+                    .segments
+                    .iter()
+                    .any(|segment| segment.encryption_key.as_deref() == Some(name)),
+                "No segment is sealed with key {name}: {:?}",
+                manifest.segments
+            );
+        }
+
+        // A key that is missing in the configuration, known by its name or only by trying,
+        // and one whose file is missing: each is refused with a message that says what to
+        // do, and no database is created.
+        let missing_file = passphrase_file("gone").display().to_string();
+        for (previous, expected) in [
+            (&[][..], ["more than one encryption key", "previous_keys]]"]),
+            (
+                &["first"][..],
+                ["no configured key opens", "previous_keys]]"],
+            ),
+            (
+                &["second"][..],
+                ["no configured key opens", "previous_keys]]"],
+            ),
+            (
+                &["second", "gone"][..],
+                ["could not be read", missing_file.as_str()],
+            ),
+        ] {
+            let config = with_keys("refused.db", "third", previous);
+            let refused = boxed(|| {
+                pitr_recover_server_core(&config, &target, false, None, RecoveryAllow::NOTHING)
+            })
+            .await;
+            assert!(
+                matches!(
+                    &refused,
+                    Err(PitrError::Encryption(msg))
+                        if expected.iter().all(|text| msg.contains(*text))
+                ),
+                "{previous:?}: {refused:?}"
+            );
+            assert!(!workdir.path().join("refused.db").exists());
+        }
+
+        // With every key the plan needs, in any order.
+        let recovered = with_keys("recovered.db", "third", &["first", "second"]);
+
+        // But not with another base backup than the listed one, which a dry run finds too.
+        let everything = RecoveryAllow {
+            unencrypted: true,
+            previous_key_base: true,
+        };
+        let base = backup_dir.join(&manifest.base_backups[0].key);
+        let stored = std::fs::read(&base).expect("Failed to read the base backup");
+        let mut changed = stored.clone();
+        *changed.last_mut().expect("The base backup is empty") ^= 1;
+        std::fs::write(&base, &changed).expect("Failed to change the base backup");
+        for dry_run in [true, false] {
+            let refused =
+                boxed(|| pitr_recover_server_core(&recovered, &target, dry_run, None, everything))
+                    .await;
+            assert!(
+                matches!(&refused, Err(PitrError::NotRecoverable(msg)) if msg.contains(OTHER_BASE)),
+                "{refused:?}"
+            );
+        }
+        assert!(!workdir.path().join("recovered.db").exists());
+        std::fs::write(&base, &stored).expect("Failed to put the base backup back");
+
+        let dry = boxed(|| {
+            pitr_recover_server_core(&recovered, &target, true, None, RecoveryAllow::NOTHING)
+        })
+        .await;
+        assert!(dry.is_ok(), "{dry:?}");
+        boxed(|| {
+            pitr_recover_server_core(&recovered, &target, false, None, RecoveryAllow::NOTHING)
+        })
+        .await
+        .expect("Recovery across two key rotations failed");
+        let mut env = boxed(|| assert_state_at_target(recovered)).await;
+        for name in [USER_FIRST_KEY, USER_SECOND_KEY] {
+            assert!(person_exists(&env.rsclient, name).await, "{name}");
+        }
+        env.core_handle.shutdown().await;
+
+        // A manifest without the checksum of the base backup, as an older release writes it,
+        // but without a seal. Each flag allows its own part only: the base that only a
+        // previous key opens, or the manifest that is not authentic.
+        let manifest_path = wal_dir.join(PITR_MANIFEST_KEY);
+        let sealed = std::fs::read(&manifest_path).expect("Failed to read the manifest");
+        let mut older: serde_json::Value =
+            serde_json::from_slice(&sealed).expect("Failed to parse the manifest");
+        let fields = older.as_object_mut().expect("The manifest is no object");
+        assert!(fields.remove("seal").is_some());
+        for base in fields["base_backups"]
+            .as_array_mut()
+            .expect("The manifest lists no base backups")
+        {
+            let base = base.as_object_mut().expect("The base backup is no object");
+            assert!(base.remove("checksum_sha256").is_some());
+        }
+        std::fs::write(&manifest_path, older.to_string()).expect("Failed to write the manifest");
+        let config = with_keys("older.db", "third", &["first", "second"]);
+        for (allow, expected) in [
+            (
+                RecoveryAllow {
+                    previous_key_base: false,
+                    ..everything
+                },
+                "--allow-previous-key-base",
+            ),
+            (
+                RecoveryAllow {
+                    unencrypted: false,
+                    ..everything
+                },
+                "has no seal",
+            ),
+        ] {
+            let refused =
+                boxed(|| pitr_recover_server_core(&config, &target, false, None, allow)).await;
+            assert!(
+                matches!(&refused, Err(err) if err.to_string().contains(expected)),
+                "{allow:?}: {refused:?}"
+            );
+            assert!(!workdir.path().join("older.db").exists());
+        }
+        // With both flags it works, and seals the manifest. It still has no checksum, like one
+        // that a newer release took over from an older one: then the one flag is enough.
+        boxed(|| pitr_recover_server_core(&config, &target, false, None, everything))
+            .await
+            .expect("Recovery with both flags failed");
+        let refused = boxed(|| {
+            pitr_recover_server_core(&config, &target, false, None, RecoveryAllow::NOTHING)
+        })
+        .await;
+        assert!(
+            matches!(
+                &refused,
+                Err(PitrError::NotRecoverable(msg)) if msg.contains("--allow-previous-key-base")
+            ),
+            "{refused:?}"
+        );
+        let allow = RecoveryAllow {
+            previous_key_base: true,
+            ..RecoveryAllow::NOTHING
+        };
+        boxed(|| pitr_recover_server_core(&config, &target, false, None, allow))
+            .await
+            .expect("Recovery with --allow-previous-key-base failed");
+        let mut env = boxed(|| assert_state_at_target(config)).await;
+        for name in [USER_FIRST_KEY, USER_SECOND_KEY] {
+            assert!(person_exists(&env.rsclient, name).await, "{name}");
+        }
+        env.core_handle.shutdown().await;
+    }));
+}
+
+/// What `recover` says about a base backup that is not the one the manifest lists.
+const OTHER_BASE: &str = "is not the backup that the PITR manifest lists";
+
+/// The host is lost right after a change of the key, with everything in S3. As the runbook
+/// says: the new host swaps the two keys for the recovery, because the manifest is still
+/// sealed with the old one, and the server that starts there seals it with the new one. Then
+/// any host recovers across the change, and refuses an old base in the place of a newer one.
+#[test]
+fn test_pitr_s3_recovers_across_a_key_rotation_on_new_hosts() {
+    const USER_FIRST_KEY: &str = "pitr_user_first_key";
+
+    let Some(s3_config) = test_s3_config("pitr-test") else {
+        return;
+    };
+
+    run(Box::pin(async {
+        let sdk = boxed(|| sdk_client(&s3_config)).await;
+        boxed(|| ensure_bucket(&sdk, &s3_config.bucket)).await;
+        assert!(boxed(|| object_keys(&sdk, &s3_config)).await.is_empty());
+
+        let workdir = tempfile::tempdir().expect("Failed to create workdir");
+        let passphrase_file = |name: &str| workdir.path().join(format!("{name}.passphrase"));
+        for name in ["first", "second"] {
+            std::fs::write(
+                passphrase_file(name),
+                format!("the {name} passphrase of this test\n"),
+            )
+            .expect("Failed to write a passphrase");
+        }
+        let keys = |current: &str, previous: Option<&str>| BackupEncryptionConfig {
+            key_identifier: None,
+            passphrase_file: Some(passphrase_file(current)),
+            previous_keys: previous
+                .map(|name| PreviousBackupKey {
+                    passphrase_file: Some(passphrase_file(name)),
+                    ..PreviousBackupKey::default()
+                })
+                .into_iter()
+                .collect(),
+            ..pitr_encryption(workdir.path())
+        };
+        // Every host has its own WAL directory.
+        let on_host = |host: &str, encryption: &BackupEncryptionConfig| {
+            let host = workdir.path().join(host);
+            std::fs::create_dir_all(&host).expect("Failed to create a host directory");
+            with_encryption(
+                pitr_config(
+                    &host.join("kubidm.db"),
+                    &host.join("backups"),
+                    &host.join("wal"),
+                    Some(s3_config.clone()),
+                ),
+                encryption,
+            )
+        };
+        let old_keys = keys("first", None);
+        let new_keys = keys("second", Some("first"));
+
+        // A base backup and some history under the first key.
+        let mut env = boxed(|| setup_async_test(on_host("lost", &old_keys))).await;
+        boxed(|| populate(&env)).await;
+        boxed(|| {
+            env.core_handle.trigger_s3_backup(
+                s3_config.clone(),
+                7,
+                BackupCompression::Gzip,
+                &old_keys,
+            )
+        })
+        .await
+        .expect("S3 backup under the first key failed");
+        boxed(|| {
+            env.rsclient
+                .idm_person_account_create(USER_FIRST_KEY, "First key")
+        })
+        .await
+        .expect("Failed to create the person under the first key");
+        boxed(|| env.core_handle.shutdown()).await;
+
+        // The new key does not open the seal of the manifest, and the previous one may not.
+        let latest = RecoveryTargetSpec::Latest;
+        let config = on_host("new", &new_keys);
+        let refused = boxed(|| {
+            pitr_recover_server_core(&config, &latest, false, None, RecoveryAllow::NOTHING)
+        })
+        .await;
+        assert!(
+            matches!(refused, Err(PitrError::Encryption(_))),
+            "{refused:?}"
+        );
+        // With the keys swapped it works. That seals the manifest with the old key again, and
+        // the server on this host still takes it as its own.
+        let swapped = on_host("new", &keys("first", Some("second")));
+        boxed(|| pitr_recover_server_core(&swapped, &latest, false, None, RecoveryAllow::NOTHING))
+            .await
+            .expect("Recovery with the swapped keys failed");
+        let env = boxed(|| setup_async_test(config.clone())).await;
+        login_put_admin_idm_admins(&env.rsclient).await;
+        let target = RecoveryTargetSpec::Time(boxed(|| write_history(env)).await);
+        // A base backup under the second key.
+        let mut env = boxed(|| setup_async_test(config)).await;
+        boxed(|| {
+            env.core_handle.trigger_s3_backup(
+                s3_config.clone(),
+                7,
+                BackupCompression::Gzip,
+                &new_keys,
+            )
+        })
+        .await
+        .expect("S3 backup under the second key failed");
+        boxed(|| env.core_handle.shutdown()).await;
+
+        // The first base backup in the place of the second one, with its sidecar.
+        let manifest = boxed(|| s3_manifest(&sdk, &s3_config)).await;
+        let [first, second] = &manifest.base_backups[..] else {
+            panic!("Expected two base backups: {:?}", manifest.base_backups);
+        };
+        for suffix in ["", ".metadata.json"] {
+            let old = format!("{}{suffix}", first.key);
+            let old = boxed(|| s3_object(&sdk, &s3_config, &old)).await;
+            boxed(|| {
+                sdk.put_object()
+                    .bucket(&s3_config.bucket)
+                    .key(full_key(&s3_config, &format!("{}{suffix}", second.key)))
+                    .body(ByteStream::from(old))
+                    .send()
+            })
+            .await
+            .expect("Failed to replace the second base backup");
+        }
+        let other = on_host("other", &new_keys);
+        let everything = RecoveryAllow {
+            unencrypted: true,
+            previous_key_base: true,
+        };
+        for allow in [RecoveryAllow::NOTHING, everything] {
+            let refused =
+                boxed(|| pitr_recover_server_core(&other, &latest, false, None, allow)).await;
+            assert!(
+                matches!(&refused, Err(PitrError::NotRecoverable(msg)) if msg.contains(OTHER_BASE)),
+                "{refused:?}"
+            );
+        }
+        assert!(!workdir.path().join("other").join("kubidm.db").exists());
+
+        // The target needs the first base backup and segments of both keys.
+        boxed(|| pitr_recover_server_core(&other, &target, false, None, RecoveryAllow::NOTHING))
+            .await
+            .expect("Recovery across the change of the key failed");
+        let mut env = boxed(|| assert_state_at_target(other)).await;
+        assert!(person_exists(&env.rsclient, USER_FIRST_KEY).await);
+        boxed(|| env.core_handle.shutdown()).await;
+
+        boxed(|| delete_prefix(&sdk, &s3_config)).await;
+    }));
 }
 
 /// The keys of the WAL segments among `keys`.
@@ -1399,7 +1793,7 @@ fn test_pitr_s3_encrypted_replicated_recover_from_region() {
                 &RecoveryTargetSpec::Latest,
                 true,
                 Some("nowhere"),
-                false,
+                RecoveryAllow::NOTHING,
             )
         })
         .await;
@@ -1425,7 +1819,7 @@ fn test_pitr_s3_encrypted_replicated_recover_from_region() {
                 &at_target,
                 false,
                 Some(PITR_REGION),
-                false,
+                RecoveryAllow::NOTHING,
             )
         })
         .await
@@ -1463,7 +1857,7 @@ fn test_pitr_s3_encrypted_replicated_recover_from_region() {
                 &RecoveryTargetSpec::Latest,
                 false,
                 None,
-                false,
+                RecoveryAllow::NOTHING,
             )
         })
         .await
@@ -1489,7 +1883,7 @@ fn test_pitr_s3_encrypted_replicated_recover_from_region() {
                 &RecoveryTargetSpec::Latest,
                 false,
                 Some(PITR_REGION),
-                false,
+                RecoveryAllow::NOTHING,
             )
         })
         .await
@@ -1686,7 +2080,7 @@ fn test_pitr_s3_replicate_status_reports_and_the_archive_repairs_region_copies()
             &RecoveryTargetSpec::Latest,
             true,
             Some(PITR_REGION),
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await;
         assert!(unreadable.is_err(), "{unreadable:?}");
@@ -1714,7 +2108,7 @@ fn test_pitr_s3_replicate_status_reports_and_the_archive_repairs_region_copies()
             &RecoveryTargetSpec::Latest,
             false,
             Some(PITR_REGION),
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery from the repaired region failed");
@@ -1764,9 +2158,15 @@ async fn write_abandoned_history(mut env: AsyncTestEnvironment) {
 /// Recover `config` to the latest point and check that it holds the history written after
 /// the restore, and not the history the restore abandoned.
 async fn assert_latest_skips_abandoned_history(config: Configuration) {
-    pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, false, None, false)
-        .await
-        .expect("Recovery to the latest point failed");
+    pitr_recover_server_core(
+        &config,
+        &RecoveryTargetSpec::Latest,
+        false,
+        None,
+        RecoveryAllow::NOTHING,
+    )
+    .await
+    .expect("Recovery to the latest point failed");
     let mut env = setup_async_test(config).await;
     login_put_admin_idm_admins(&env.rsclient).await;
     assert_directory_state_restored(&env.rsclient).await;
@@ -2124,7 +2524,7 @@ fn test_pitr_s3_separate_wal_location_recovers_from_primary_and_region() {
             &RecoveryTargetSpec::Time(target.clone()),
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery from the primaries failed");
@@ -2151,7 +2551,7 @@ fn test_pitr_s3_separate_wal_location_recovers_from_primary_and_region() {
             &RecoveryTargetSpec::Time(target),
             false,
             Some(PITR_REGION),
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery from the region failed");
@@ -2175,7 +2575,7 @@ fn test_pitr_s3_separate_wal_location_recovers_from_primary_and_region() {
             &RecoveryTargetSpec::Latest,
             true,
             Some(PITR_REGION),
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await;
         assert!(
@@ -2241,7 +2641,7 @@ fn test_pitr_s3_wal_location_with_local_bases() {
                 &RecoveryTargetSpec::Time(target.clone()),
                 false,
                 None,
-                false,
+                RecoveryAllow::NOTHING,
             )
             .await
             .is_err(),
@@ -2258,7 +2658,7 @@ fn test_pitr_s3_wal_location_with_local_bases() {
             &RecoveryTargetSpec::Time(target),
             false,
             None,
-            false,
+            RecoveryAllow::NOTHING,
         )
         .await
         .expect("Recovery with the local base and the S3 archive failed");

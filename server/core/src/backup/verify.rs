@@ -81,6 +81,8 @@ impl fmt::Display for VerifyError {
 pub(crate) struct StructuralVerification {
     /// The key the artifact is encrypted with, when it is encrypted.
     pub encryption_key: Option<String>,
+    /// Whether the key that opened it is one of the `previous_keys`.
+    pub previous_key: bool,
     /// The report of the checks, or why the artifact could not be checked at all.
     pub report: Result<BackupStructuralReport, VerifyError>,
 }
@@ -106,11 +108,13 @@ pub(crate) async fn verify_backup_structure_at(
             });
             return StructuralVerification {
                 encryption_key: None,
+                previous_key: false,
                 report,
             };
         }
     };
     let encryption_key = opened.key_identifier().map(str::to_string);
+    let previous_key = opened.previous_key;
 
     // Decompressing and parsing the whole backup is blocking work.
     let compression = opened.compression;
@@ -121,6 +125,7 @@ pub(crate) async fn verify_backup_structure_at(
 
     StructuralVerification {
         encryption_key,
+        previous_key,
         report,
     }
 }
@@ -312,7 +317,7 @@ pub(crate) async fn verify_backup_restores(
         scratch_dir.path().display()
     );
 
-    let committed = restore_and_replay_commit(&scratch_config, path, Vec::new(), true)
+    let committed = restore_and_replay_commit(&scratch_config, path, None, Vec::new(), true)
         .await
         .map_err(|err| scratch_restore_error("restore", err.into()))?;
     if stop() {

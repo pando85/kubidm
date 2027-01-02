@@ -141,6 +141,36 @@ tests:
           path: data["server.toml"]
           pattern: '\n\[online_backup\.encryption\]\nenabled = true\nkey_source = \{ File = \{ path = "/backup-encryption/secret" \} \}\n$'
 
+  - it: reads old backups with the mounted previous keys
+    set:
+      config.onlineBackup.encryption:
+        enabled: true
+        secret:
+          name: backup
+        keyIdentifier: prod-2027
+        previousKeys:
+          - secret:
+              name: backup-2026
+            keyIdentifier: prod-2026
+          - secret:
+              name: backup-2025
+              key: backup.key
+            type: key
+    asserts:
+      - matchRegex:
+          path: data["server.toml"]
+          pattern: '\nkey_identifier = "prod-2027"\n\n\[\[online_backup\.encryption\.previous_keys\]\]\nkey_source = "Passphrase"\npassphrase_file = "/backup-encryption-previous/0"\nkey_identifier = "prod-2026"\n\n\[\[online_backup\.encryption\.previous_keys\]\]\nkey_source = \{ File = \{ path = "/backup-encryption-previous/1" \} \}\n$'
+
+  - it: does not configure previous keys without encryption
+    set:
+      config.onlineBackup.encryption.previousKeys:
+        - secret:
+            name: backup-2026
+    asserts:
+      - notMatchRegex:
+          path: data["server.toml"]
+          pattern: encryption
+
   - it: keeps an encryption table of config.extra
     set:
       config.extra: |

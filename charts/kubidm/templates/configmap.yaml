@@ -70,6 +70,19 @@ data:
     {{- with $encryption.keyIdentifier }}
     key_identifier = {{ . | quote }}
     {{- end }}
+    {{- range $index, $previous := $encryption.previousKeys }}
+
+    [[online_backup.encryption.previous_keys]]
+    {{- if eq ($previous.type | default "passphrase") "key" }}
+    key_source = { File = { path = "/backup-encryption-previous/{{ $index }}" } }
+    {{- else }}
+    key_source = "Passphrase"
+    passphrase_file = "/backup-encryption-previous/{{ $index }}"
+    {{- end }}
+    {{- with $previous.keyIdentifier }}
+    key_identifier = {{ . | quote }}
+    {{- end }}
+    {{- end }}
     {{- end }}
     {{- end }}
 {{- end }}

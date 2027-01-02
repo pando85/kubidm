@@ -5,7 +5,8 @@
 //! deletion, and a requested full reconcile that repairs changes made on the target.
 //!
 //! Also dry run, and targets that fail: they are down, ask to be retried later, lose the
-//! answer to a request they applied, or reject the bearer token.
+//! answer to a request they applied, or reject the bearer token. And targets that are switched off,
+//! or to a trial, in the middle of a run.
 #![deny(warnings)]
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -66,6 +67,8 @@ struct Provider {
     posted_users: Vec<String>,
     /// The failure to answer a coming write with.
     fault: Option<Fault>,
+    /// The writes to answer before the next ones have to wait until this is `None`.
+    hold_after: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -112,6 +115,18 @@ impl Provider {
             return None;
         }
         self.fault.take()
+    }
+
+    /// Whether this write has to wait.
+    fn must_wait(&mut self) -> bool {
+        match self.hold_after.as_mut() {
+            Some(0) => true,
+            Some(left) => {
+                *left -= 1;
+                false
+            }
+            None => false,
+        }
     }
 
     fn user_by_external_id(&self, uuid: &str) -> Option<&ScimUserResource> {
@@ -402,9 +417,13 @@ async fn group(
     }
 }
 
+fn is_holding(provider: &Shared) -> bool {
+    lock(provider).hold_after.is_some()
+}
+
 /// Record every request, and answer with the injected failure when one is due.
 async fn intercept(State(provider): State<Shared>, request: Request, next: Next) -> Response {
-    let fault = {
+    let (fault, waits) = {
         let mut provider = lock(&provider);
         let method = request.method().clone();
         let fault = if method == Method::GET {
@@ -412,13 +431,17 @@ async fn intercept(State(provider): State<Shared>, request: Request, next: Next)
         } else {
             provider.take_fault()
         };
+        let waits = method != Method::GET && provider.must_wait();
         provider.received.push(Received {
             method,
             at: Instant::now(),
             faulted: fault.is_some(),
         });
-        fault
+        (fault, waits)
     };
+    while waits && is_holding(&provider) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let Some(fault) = fault else {
         return next.run(request).await;
     };
@@ -1069,6 +1092,63 @@ async fn test_scim_provisioning_retries_a_failing_target(rsclient: &KubidmClient
             "{name} was created again"
         );
     }
+}
+
+/// Only the change that is being sent at that moment still arrives. Later, the rest does, once.
+#[kubidmd_testkit::test(scim_provisioning_node = true)]
+async fn test_scim_provisioning_switched_during_a_run(rsclient: &KubidmClient) {
+    let provider: Shared = Arc::default();
+    let url = start_provider(provider.clone()).await;
+    let admin = admin_session(rsclient).await;
+    login(rsclient, IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD).await;
+
+    let first = ["stop_a", "stop_b", "stop_c", "stop_d"];
+    let second = ["stop_e", "stop_f", "stop_g", "stop_h"];
+    for name in first.iter().chain(&second) {
+        person(rsclient, name).await;
+    }
+    new_group(rsclient, SCOPE).await;
+    add_members(rsclient, SCOPE, &first).await;
+    create_target(&admin, &url, TOKEN).await;
+
+    // Switched off while the second user is being sent.
+    lock(&provider).hold_after = Some(1);
+    set_target(&admin, ATTR_SCIM_TARGET_ENABLED, "true").await;
+    eventually(&provider, "the second user is sent", |p| p.writes() == 2).await;
+    set_target(&admin, ATTR_SCIM_TARGET_ENABLED, "false").await;
+    lock(&provider).hold_after = None;
+    eventually(&provider, "the second user arrives", |p| p.users.len() == 2).await;
+    // The target answers at once, so the others would be there by now.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(lock(&provider).writes(), 2);
+    let entry = status_eventually(&admin, "the target is there", |_| true).await;
+    assert_eq!(status_value(&entry, ATTR_SCIM_TARGET_LAST_ERROR), None);
+    assert_eq!(status_value(&entry, ATTR_SCIM_TARGET_LAST_SUCCESS), None);
+
+    set_target(&admin, ATTR_SCIM_TARGET_ENABLED, "true").await;
+    status_eventually(&admin, "the rest is sent", up_to_date).await;
+    assert_eq!(lock(&provider).users.len(), 4);
+
+    // Switched to a trial while the second of the new users is being sent.
+    lock(&provider).hold_after = Some(1);
+    add_members(rsclient, SCOPE, &second).await;
+    eventually(&provider, "the sixth user is sent", |p| p.writes() == 6).await;
+    set_target(&admin, ATTR_SCIM_TARGET_DRY_RUN, "true").await;
+    lock(&provider).hold_after = None;
+    // The trial knows what the run before it sent.
+    status_eventually(&admin, "the trial finds the rest", |entry| {
+        status_value(entry, ATTR_SCIM_TARGET_PENDING) == Some("2")
+    })
+    .await;
+    assert_eq!(lock(&provider).writes(), 6);
+
+    set_target(&admin, ATTR_SCIM_TARGET_DRY_RUN, "false").await;
+    status_eventually(&admin, "the rest is sent", up_to_date).await;
+    let p = lock(&provider);
+    let mut posted = p.posted_users.clone();
+    posted.sort();
+    let all: Vec<&str> = first.iter().chain(&second).copied().collect();
+    assert_eq!(posted, all, "each user is sent once");
 }
 
 #[tokio::test]

@@ -36,8 +36,13 @@ pub(super) fn base(key: &str, watermark: u64) -> PitrBaseBackup {
         watermark_ts: Duration::from_secs(watermark),
         server_version: env!("KUBIDM_PKG_SERIES").to_string(),
         server_uuid: Some(Uuid::nil()),
+        checksum_sha256: None,
     }
 }
+
+/// The SHA-256 of `{}`, the content of the bases that no test restores.
+pub(super) const BASE_CHECKSUM: &str =
+    "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a";
 
 pub(super) fn manifest() -> PitrManifest {
     let mut m = PitrManifest::new(Uuid::nil());
@@ -73,6 +78,7 @@ pub(super) fn fast_encryption(passphrase_file: &Path) -> BackupEncryptionConfig 
         },
         key_identifier: Some("unit-wal-key".to_string()),
         passphrase_file: Some(passphrase_file.to_path_buf()),
+        previous_keys: Vec::new(),
     }
 }
 

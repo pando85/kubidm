@@ -230,12 +230,24 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/actions
+      # An older run of master that somebody starts again must not take `devel` back.
+      - name: Look for a newer commit on master
+        id: newer
+        if: github.ref == 'refs/heads/master' && github.run_attempt > 1
+        run: |
+          head="$(git ls-remote --exit-code origin refs/heads/master)"
+          if [ "${head%%[[:space:]]*}" != "${GITHUB_SHA}" ]; then
+            echo "::warning::Nothing published: master has a newer commit, and its own run publishes devel."
+            echo "found=true" >> "${GITHUB_OUTPUT}"
+          fi
       - name: Download artifact
+        if: steps.newer.outputs.found != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ inputs.container_name }}-docker
           path: /tmp
       - name: Push, sign and attest image
+        if: steps.newer.outputs.found != 'true'
         uses: ./.github/actions/push-image
         with:
           archive: /tmp/container-image.tar

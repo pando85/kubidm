@@ -258,6 +258,44 @@ tests:
             items:
               - key: pass
                 path: secret
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "backup-encryption-previous")]
+
+  - it: mounts the previous backup encryption Secrets, which may be missing
+    template: templates/statefulset.yaml
+    set:
+      config.onlineBackup.encryption:
+        enabled: true
+        secret:
+          name: backup
+        previousKeys:
+          - secret:
+              name: backup-2026
+          - secret:
+              name: backup-2025
+              key: backup.key
+            type: key
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: backup-encryption-previous, mountPath: /backup-encryption-previous, readOnly: true }
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "backup-encryption-previous")].projected
+          value:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: backup-2026
+                  optional: true
+                  items:
+                    - key: passphrase
+                      path: "0"
+              - secret:
+                  name: backup-2025
+                  optional: true
+                  items:
+                    - key: backup.key
+                      path: "1"
 
   - it: pins the image digest over the tag
     template: templates/statefulset.yaml
