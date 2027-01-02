@@ -343,10 +343,10 @@ async fn test_web_signin_unlock(rsclient: &KubidmClient) {
     let own = |path: &str| browser.origin.join(path).expect("Invalid url").to_string();
 
     // The link alone unlocks nothing.
-    let page = unlock(&own("/ui/admin/persons?q=ines")).await;
+    let page = unlock(&own("/ui/admin/persons?done=deleted&q=ivo")).await;
     assert!(browser.get("/ui/profile").await.has(LOCKED));
     let page = confirm(&page).await;
-    assert_eq!(page.location(), Some("/ui/admin/persons"));
+    assert_eq!(page.location(), Some("/ui/admin/persons?q=ivo"));
     assert!(page.sets_cookie(COOKIE_BEARER_TOKEN));
     assert!(!browser.get("/ui/profile").await.has(LOCKED));
 
@@ -354,6 +354,7 @@ async fn test_web_signin_unlock(rsclient: &KubidmClient) {
         "https://evil.example.com//evil.example.com/ui/",
         "https://evil.example.com/",
         "//evil.example.com/ui/",
+        "https://evil.example.com/ui/logout",
     ] {
         let page = unlock(referer).await;
         assert_eq!(

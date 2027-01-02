@@ -1,4 +1,5 @@
 use super::{
+    admin::unlock_return_path,
     band::Band,
     constants::Urls,
     cookies, empty_string_as_none,
@@ -24,7 +25,6 @@ use axum::{
 };
 use axum_extra::extract::cookie::{CookieJar, SameSite};
 use base64::{engine::general_purpose, Engine as _};
-use hyper::Uri;
 use kubidm_proto::{
     internal::{
         COOKIE_AUTH_SESSION_ID, COOKIE_BEARER_TOKEN, COOKIE_CU_SESSION_TOKEN, COOKIE_OAUTH2_REQ,
@@ -42,6 +42,7 @@ use kubidmd_lib::{
 };
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr, time::Instant};
+use url::Url;
 use webauthn_rs::prelude::PublicKeyCredential;
 
 #[derive(Default, Serialize, Deserialize)]
@@ -275,16 +276,15 @@ pub async fn view_logout_get(
     (jar, response).into_response()
 }
 
-/// Kubidm: where to go after unlocking: to the page that had the link, without its query. Any site
-/// can link to `/ui/unlock`, and a path like `//example.com` is an address on another server. So this
-/// is always a path below `/ui/`.
-fn unlock_return_path(headers: &HeaderMap) -> String {
+/// Kubidm: where to go after unlocking: to the page that had the link. Any site can link to
+/// `/ui/unlock`, and a path like `//example.com` is an address on another server. So this is only
+/// ever a page that has such a link, and never one that does something, such as signing out.
+fn return_path_after_unlocking(headers: &HeaderMap) -> String {
     headers
         .get("Referer")
         .and_then(|hv| hv.to_str().ok())
-        .and_then(|referer| Uri::from_str(referer).ok())
-        .map(|uri| uri.path().to_string())
-        .filter(|path| path.starts_with("/ui/"))
+        .and_then(|referer| Url::parse(referer).ok())
+        .and_then(|from| unlock_return_path(&from))
         .unwrap_or_else(|| Urls::Apps.to_string())
 }
 
@@ -300,7 +300,7 @@ pub async fn view_reauth_to_referer_get(
         .pre_validated_session_metadata()
         .map_err(|op_err| HtmxError::new(&kopid, op_err, domain_info.clone()))?;
 
-    let redirect = unlock_return_path(&headers);
+    let redirect = return_path_after_unlocking(&headers);
 
     let display_ctx = LoginDisplayCtx {
         domain_info,

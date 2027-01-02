@@ -30,10 +30,13 @@ use kubidmd_lib::{
     },
 };
 use serde::Deserialize;
-use url::form_urlencoded;
+use url::{form_urlencoded, Url};
 
 /// Rows on one page of a list.
 pub(super) const PAGE_SIZE: usize = 50;
+
+/// How long the path and the query of an address can be to come back to it after unlocking, in bytes.
+const RETURN_MAX: usize = 512;
 
 /// Where the results of a search go.
 pub(super) const RESULTS: &str = "directory-results";
@@ -460,6 +463,46 @@ impl ListQuery {
     }
 }
 
+/// Where to go after unlocking, for the address of the page that had the link: that page, if it is
+/// one of those with such a link. Otherwise `None`. The address can come from another site, so
+/// nothing of it is used as it is but the path of one of these pages. A list keeps what was searched
+/// for and the page.
+pub(in crate::https::views) fn unlock_return_path(from: &Url) -> Option<String> {
+    let path = from.path();
+    let profile: &str = Urls::Profile.as_ref();
+    // None of these pages changes anything when it is opened.
+    if (path != profile && !path.starts_with("/ui/admin/")) || path.len() > RETURN_MAX {
+        return None;
+    }
+    let is_list = [
+        DirectoryKind::People,
+        DirectoryKind::Groups,
+        DirectoryKind::Clients,
+    ]
+    .into_iter()
+    .any(|kind| path_of_list(kind) == path);
+    let value = |name: &str| {
+        from.query_pairs()
+            .find(|(key, _)| is_list && key == name)
+            .map(|(_, value)| value)
+    };
+    let query = value("q").filter(|query| !query.is_empty());
+    let page = value("page").and_then(|page| page.parse::<usize>().ok());
+    if query.is_none() && page.is_none() {
+        return Some(path.to_string());
+    }
+    let mut kept = form_urlencoded::Serializer::new(String::new());
+    kept.extend_pairs(query.map(|query| ("q", query)));
+    kept.extend_pairs(page.map(|page| ("page", page.to_string())));
+    let kept = kept.finish();
+    // It goes into a cookie, and a browser drops a large one.
+    Some(if kept.len() <= RETURN_MAX {
+        format!("{path}?{kept}")
+    } else {
+        path.to_string()
+    })
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Rows {
     Some(Vec<DirectoryRow>),
@@ -785,8 +828,15 @@ mod tests {
                 let offered = html(true);
                 assert_eq!(offered.matches(OFFER).count(), 1, "{kind:?} {query}");
                 assert_eq!(offered.matches(UNLOCK).count(), 1, "{kind:?} {query}");
-                // What is missing may be only the confirmation.
-                assert!(!offered.contains("Your account has no right"), "{kind:?}");
+                // Without an entry, it may be the right or only the confirmation that is missing.
+                let is_empty = rows.is_empty() && query.is_empty();
+                assert_eq!(
+                    offered.contains(
+                        "your account has no right to see them, or an access rule hides them"
+                    ),
+                    is_empty,
+                    "{kind:?} {query}"
+                );
                 assert_eq!(offered.contains("/view\""), !rows.is_empty());
 
                 let plain = html(false);

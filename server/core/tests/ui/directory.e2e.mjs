@@ -332,6 +332,11 @@ test("Lists that need an unlocked session", async ({ page, request }) => {
         await signIn(page, "nadia.fischer", PASSWORD, secret);
 
         await test.step("Before unlocking", async () => {
+            // Until the server has written the new session, it can't be unlocked.
+            await expect(async () => {
+                await page.goto("/ui/admin/persons");
+                await expect(offer).toBeVisible({ timeout: 1000 });
+            }).toPass({ timeout: 30_000 });
             for (const [name, path] of lists) {
                 await page.goto(path);
                 await expect(offer).toBeVisible();
@@ -349,8 +354,8 @@ test("Lists that need an unlocked session", async ({ page, request }) => {
         });
 
         await test.step("After unlocking", async () => {
-            await unlock(page, PASSWORD, secret, { path: "/ui/admin/persons", link: "Unlock" });
-            await expect(page).toHaveURL(/\/ui\/admin\/persons$/);
+            await unlock(page, PASSWORD, secret, { path: "/ui/admin/persons?q=ivo", link: "Unlock" });
+            await expect(page).toHaveURL(/\/ui\/admin\/persons\?q=ivo$/);
             await expect(page.locator("#persons")).toContainText("Ivo Petrov");
             for (const [name, path] of lists) {
                 await page.goto(path);
