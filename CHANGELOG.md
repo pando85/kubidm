@@ -28,8 +28,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   [OAuth2 Federation](https://pando85.github.io/kubidm/master/integrations/oauth2_federation.html#in-the-web-interface)
 - Login page: **Sign in with ...** buttons for outside identity providers. People who are linked with one sign in
   without typing their username. A provider only has a button if it has a display name. **If you set
-  `oauth2_display_name` before, when it did nothing, that name is now on the login page for everybody to see.** Set it
-  with `kubidm system federation set <name> display-name`, or in the web interface. See
+  `oauth2_display_name` before, when it did nothing, that provider has a public button after the update, and everybody
+  sees the name.** Add a button with `kubidm system federation set <name> display-name "<text>"`, or in the web
+  interface. The same command without a text removes the button. See
   [Sign-in buttons](https://pando85.github.io/kubidm/master/integrations/oauth2_federation.html#sign-in-buttons)
 - Backups: after a change of the encryption key, the old ones can stay in the configuration as
   `[[online_backup.encryption.previous_keys]]`. Restores, verifications and point-in-time recovery then open old backups
@@ -47,6 +48,14 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Changed
 
+- **Sign-in through an outside identity provider: if the answer names an issuer (`iss`) and the provider has no
+  `oauth2_issuer`, the sign-in is now refused.** Before, the name was not checked, so a bad provider could pass off the
+  answer of another one as its own, and sign in as somebody else. Providers of Kubidm always have an `oauth2_issuer`.
+  Only an `OAuth2Client` entry of Kanidm has none, and it can't get one: add that provider with
+  `kubidm system federation create`, and link the people again. See
+  [Changes during a login](https://pando85.github.io/kubidm/master/integrations/oauth2_federation.html#changes-during-a-login)
+- Login page: a page of another website can no longer begin a sign-in in your browser, neither with a button nor with a
+  username. Another host below your domain counts as another website too. Links to the login page still work
 - Outbound SCIM: switching a target off, or to a trial, also stops a run that has already started. Before, it went on
   for 10 minutes or longer. Only the change that is being sent at that moment can still arrive, and the next run after
   switching on does the rest. See

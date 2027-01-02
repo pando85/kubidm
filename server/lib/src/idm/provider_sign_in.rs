@@ -140,7 +140,8 @@ fn next_to_drop(pending: &BTreeMap<Uuid, PendingSignIn>) -> Option<Uuid> {
         .map(|(session_id, _)| *session_id)
 }
 
-/// The address of a client. For IPv6 it is the /64 network, as one client usually has all of it.
+/// The address of a client. For IPv6 it is the /48 network: one client can have all of it, and with
+/// smaller networks it would count as 65536 of them.
 fn network_of(source: &Source) -> Option<IpAddr> {
     let ip = match source {
         Source::Internal => return None,
@@ -148,7 +149,7 @@ fn network_of(source: &Source) -> Option<IpAddr> {
     };
     Some(match ip {
         IpAddr::V4(_) => ip,
-        IpAddr::V6(ip) => IpAddr::V6(Ipv6Addr::from(u128::from(ip) & (u128::MAX << 64))),
+        IpAddr::V6(ip) => IpAddr::V6(Ipv6Addr::from(u128::from(ip) & (u128::MAX << 80))),
     })
 }
 

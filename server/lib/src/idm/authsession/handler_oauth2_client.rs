@@ -280,10 +280,23 @@ impl CredHandlerOAuth2Client {
 
         // Kubidm: all providers send people back to the same address. If the answer says which one
         // it comes from (RFC 9207), it must be this one: another provider could have sent the person
-        // on, to get the code of this one.
-        if let (Some(iss), Some(issuer)) = (iss, &self.issuer) {
-            if iss.trim_end_matches('/') != issuer.as_str().trim_end_matches('/') {
-                error!(provider = %self.provider_name, "the authorisation response is from a different issuer, refusing to proceed");
+        // on, to get the code of this one. If we don't know our issuer, we can't tell, so refuse.
+        if let Some(iss) = iss {
+            let is_ours = match &self.issuer {
+                Some(issuer) => {
+                    let is_ours =
+                        iss.trim_end_matches('/') == issuer.as_str().trim_end_matches('/');
+                    if !is_ours {
+                        error!(provider = %self.provider_name, "the authorisation response is from a different issuer, refusing to proceed");
+                    }
+                    is_ours
+                }
+                None => {
+                    error!(provider = %self.provider_name, "the authorisation response names an issuer, but this provider has none to compare it with, refusing to proceed. Set oauth2_issuer. Only an oauth2_federation can have it: if this is an oauth2_client, add the provider as a federation instead");
+                    false
+                }
+            };
+            if !is_ours {
                 return (
                     SessionState::Finished,
                     CredState::Denied(BAD_OAUTH2_ISSUER_MSG),
@@ -898,7 +911,7 @@ mod tests {
             (Some(ISSUER), Some("https://idp.example.com/realms/main/")),
             // Most providers don't send it.
             (Some(ISSUER), None),
-            (None, Some("https://anything.example.com")),
+            (None, None),
         ] {
             let mut handler = handler(configured);
             let answer = code(&handler.csrf_state, sent);
@@ -911,17 +924,39 @@ mod tests {
             );
         }
 
-        for sent in ["https://evil.example.com", "https://idp.example.com", ""] {
-            let mut handler = handler(Some(ISSUER));
+        for (configured, sent) in [
+            (Some(ISSUER), "https://evil.example.com"),
+            (Some(ISSUER), "https://idp.example.com"),
+            (Some(ISSUER), ""),
+            // Without an issuer there is nothing to compare it with. It can be an honest provider
+            // that answers for a bad one.
+            (None, ISSUER),
+            (None, ""),
+        ] {
+            let mut handler = handler(configured);
             let answer = code(&handler.csrf_state, Some(sent));
             assert!(
                 matches!(
                     handler.validate(&answer, now),
                     CredState::Denied(BAD_OAUTH2_ISSUER_MSG)
                 ),
-                "{sent:?} must be denied"
+                "{sent:?} must be denied for {configured:?}"
             );
             assert!(matches!(handler.session_state, SessionState::Finished));
+
+            // The same with the button of the provider, which has no username.
+            let mut sign_in = ProviderSignIn::new(&provider(configured));
+            let AuthExternal::OAuth2AuthorisationRequest { request, .. } = sign_in.start() else {
+                panic!("no authorisation request");
+            };
+            let answer = code(&request.state.expect("state"), Some(sent));
+            assert!(
+                matches!(
+                    sign_in.validate(&answer, now),
+                    ProviderSignInStep::Denied(BAD_OAUTH2_ISSUER_MSG)
+                ),
+                "{sent:?} must be denied for {configured:?}"
+            );
         }
     }
 

@@ -567,8 +567,8 @@ fn test_pending_sign_ins_limit() {
     let mut flood = Vec::new();
     for n in 0..MAX_PENDING_SIGN_INS + 10 {
         let session_id = Uuid::new_v4();
-        // Many addresses, but of one network.
-        let source = format!("2001:db8:0:1::{n:x}");
+        // Each from another /64, but all of them are in one /48.
+        let source = format!("2001:db8:0:{n:x}::1");
         sign_ins
             .insert(session_id, pending(&sign_in, &source, started(n)))
             .expect("insert");
@@ -628,7 +628,9 @@ fn test_network_of_client() {
     for (ip, expected) in [
         ("192.0.2.1", "192.0.2.1"),
         ("::ffff:192.0.2.1", "192.0.2.1"),
-        ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::"),
+        ("2001:db8:1:2:3:4:5:6", "2001:db8:1::"),
+        ("2001:db8:1:ffff::1", "2001:db8:1::"),
+        ("2001:db8:2:2:3:4:5:6", "2001:db8:2::"),
     ] {
         assert_eq!(network(ip).as_deref(), Some(expected));
     }

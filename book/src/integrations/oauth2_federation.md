@@ -90,7 +90,9 @@ began:
 The `state` returned by the IdP must be the one Kubidm sent, and the `id_token` must carry the `nonce` of the login
 session and the federation's client id as audience. If the IdP also returns its issuer (`iss`,
 [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), it must be the configured `oauth2_issuer` (a trailing `/` is
-ignored). Otherwise the login is denied.
+ignored). Otherwise the login is denied. It is also denied if the IdP returns its issuer and the provider has no
+`oauth2_issuer`. A federation always has one. An upstream `OAuth2Client` provider can't have one: add that IdP as a
+federation instead. Many IdPs don't return their issuer, see [Security considerations](#security-considerations).
 
 ### Invalid federations
 
@@ -136,6 +138,12 @@ administrator account.
   sign an `id_token` for any subject, with the same effect.
 - **The IdP is trusted for the linked accounts.** Anyone who can obtain an access token (or an `id_token` for this
   client) for a linked subject from the IdP can log in as the linked account.
+- **A bad IdP also endangers the accounts of your other IdPs.** All IdPs send people back to the same redirect URL. So
+  an IdP can send somebody who wants to log in with it on to another one of your IdPs, where they may be logged in
+  already, and get hold of the answer that was meant for Kubidm. With it, it can log in as the account that is linked
+  there. Kubidm notices this if that other IdP returns its issuer (`iss`, see
+  [Changes during a login](#changes-during-a-login)). If it doesn't, nothing stops it. Only add IdPs that you trust with
+  all linked accounts.
 
 ## Managing federations
 
@@ -230,8 +238,10 @@ only in memory, so with several servers the load balancer must send a browser al
 it. The person then sees that the sign-in is gone, and can start again.
 
 One server keeps up to 4096 of these logins that are not finished. If there are more, the oldest one of the client
-address with the most is dropped. So one client can't keep the others out. Behind a reverse proxy this needs the address
-of the client: set [`http_client_address_info`](../server_configuration.md), or all clients count as one.
+address with the most is dropped. All IPv6 addresses of a /48 network count as one. So a client can't keep the others
+out from one network. Behind a reverse proxy this needs the address of the client: set
+[`http_client_address_info`](../server_configuration.md). Without it all clients count as one network, and one of them
+can disturb the logins with a button of everybody else. Logging in with a username is not affected.
 
 There are no buttons where a page asks for a stronger sign-in, or for a confirmation that it is you.
 
