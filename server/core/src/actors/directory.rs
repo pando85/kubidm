@@ -1,4 +1,5 @@
-//! Kubidm: people, groups, OAuth2 clients and SCIM targets for the pages of the web interface.
+//! Kubidm: people, groups, OAuth2 clients, SCIM targets, access rules and sign-in policies for the
+//! pages of the web interface.
 
 use super::QueryServerReadV1;
 use kubidm_proto::internal::OperationError;
@@ -7,13 +8,20 @@ use kubidmd_lib::{
     prelude::*,
     server::{
         directory::{
-            oauth2::OAuth2ClientDetail, rules::DirectoryRule, scim_targets::DirectoryScimTarget,
+            access_rules::{DirectoryAccessRule, DirectoryAccessRuleDetail},
+            oauth2::OAuth2ClientDetail,
+            rules::DirectoryRule,
+            scim_targets::DirectoryScimTarget,
+            sign_in_policies::{
+                DirectorySignInPolicy, DirectorySignInPolicyDetail, SignInPolicyNames,
+            },
             DirectoryKind, DirectoryPage, DirectoryPosition, DirectoryRecord, DirectoryRef,
             DirectoryRow,
         },
         scim_provisioning::ScimTargetHealth,
     },
 };
+use std::collections::BTreeSet;
 use time::OffsetDateTime;
 
 pub(crate) struct DirectoryDetail {
@@ -44,6 +52,24 @@ pub(crate) struct DirectoryScimTargets {
     /// See [`DirectoryPage::may_see_more_unlocked`].
     pub(crate) may_see_more_unlocked: bool,
     pub(crate) now: OffsetDateTime,
+}
+
+/// Who may do what, and when.
+pub(crate) struct DirectoryAccessRules {
+    /// Those that the reader may see, by name.
+    pub(crate) rules: Vec<DirectoryAccessRule>,
+    /// See [`DirectoryPage::may_see_more_unlocked`].
+    pub(crate) may_see_more_unlocked: bool,
+    pub(crate) now: OffsetDateTime,
+}
+
+/// What a sign-in to an app needs.
+pub(crate) struct DirectorySignInPolicies {
+    /// Those that the reader may see, by name.
+    pub(crate) policies: Vec<DirectorySignInPolicy>,
+    pub(crate) may_create: bool,
+    /// See [`DirectoryPage::may_see_more_unlocked`].
+    pub(crate) may_see_more_unlocked: bool,
 }
 
 impl QueryServerReadV1 {
@@ -271,6 +297,102 @@ impl QueryServerReadV1 {
             .inspect_err(|err| error!(?err, "Invalid identity"))?;
         let target = idms_prox_read.qs_read.directory_scim_target(&ident, uuid)?;
         Ok((target, OffsetDateTime::UNIX_EPOCH + ct))
+    }
+
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_access_rules(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+    ) -> Result<DirectoryAccessRules, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let qs = &mut idms_prox_read.qs_read;
+        Ok(DirectoryAccessRules {
+            rules: qs.directory_access_rules(&ident)?,
+            may_see_more_unlocked: qs.access_rules_may_see_more_unlocked(&ident),
+            now: OffsetDateTime::UNIX_EPOCH + ct,
+        })
+    }
+
+    /// The rule, and the time to compare its conditions with.
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_access_rule(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+        uuid: Uuid,
+    ) -> Result<(DirectoryAccessRuleDetail, OffsetDateTime), OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let rule = idms_prox_read.qs_read.directory_access_rule(&ident, uuid)?;
+        Ok((rule, OffsetDateTime::UNIX_EPOCH + ct))
+    }
+
+    /// The policies, only those for `client` if there is one.
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_sign_in_policies(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+        client: Option<Uuid>,
+    ) -> Result<DirectorySignInPolicies, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let qs = &mut idms_prox_read.qs_read;
+        Ok(DirectorySignInPolicies {
+            policies: qs.directory_sign_in_policies(&ident, client)?,
+            may_create: qs.directory_may_create_sign_in_policy(&ident),
+            may_see_more_unlocked: qs.sign_in_policies_may_see_more_unlocked(&ident),
+        })
+    }
+
+    /// The policy, and the time to compare its time windows with.
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_sign_in_policy(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+        uuid: Uuid,
+    ) -> Result<(DirectorySignInPolicyDetail, OffsetDateTime), OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let policy = idms_prox_read
+            .qs_read
+            .directory_sign_in_policy(&ident, uuid)?;
+        Ok((policy, OffsetDateTime::UNIX_EPOCH + ct))
+    }
+
+    /// The clients and groups with these names, for a new policy or for a change of `policy`.
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_sign_in_policy_names(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+        policy: Option<Uuid>,
+        clients: &BTreeSet<String>,
+        groups: &BTreeSet<String>,
+    ) -> Result<SignInPolicyNames, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        idms_prox_read
+            .qs_read
+            .directory_sign_in_policy_names(&ident, policy, clients, groups)
     }
 
     /// The entry with this name, SPN or UUID, for a change that then checks what the reader may do.

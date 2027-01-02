@@ -31,9 +31,15 @@ pub(crate) enum Page {
     OAuth2,
     /// One OAuth2 client, by its display name.
     Client(String),
+    SignInPolicies,
+    /// What a sign-in to some apps needs, by the name of the policy.
+    SignInPolicy(String),
     Delegations,
     /// One delegation, by the group that has the rights.
     Delegation(String),
+    AccessRules,
+    /// Who may do what, and when, by the name of the rule.
+    AccessRule(String),
     ScimTargets,
     /// One system that gets people and groups from here, by name.
     ScimTarget(String),
@@ -71,8 +77,12 @@ impl Page {
             | Page::Group(_)
             | Page::OAuth2
             | Page::Client(_)
+            | Page::SignInPolicies
+            | Page::SignInPolicy(_)
             | Page::Delegations
             | Page::Delegation(_)
+            | Page::AccessRules
+            | Page::AccessRule(_)
             | Page::ScimTargets
             | Page::ScimTarget(_)
             | Page::Server => Section::Admin,
@@ -95,13 +105,17 @@ impl Page {
             Page::People => "People",
             Page::Groups => "Groups",
             Page::OAuth2 => "OAuth2",
+            Page::SignInPolicies => "Sign-in policies",
             Page::Delegations => "Delegations",
+            Page::AccessRules => "Access rules",
             Page::ScimTargets => "SCIM targets",
             Page::Server => "This server",
             Page::Person(name)
             | Page::Group(name)
             | Page::Client(name)
+            | Page::SignInPolicy(name)
             | Page::Delegation(name)
+            | Page::AccessRule(name)
             | Page::ScimTarget(name) => name,
         }
     }
@@ -113,7 +127,9 @@ impl Page {
             (Page::Person(_), Page::People)
             | (Page::Group(_), Page::Groups)
             | (Page::Client(_), Page::OAuth2)
+            | (Page::SignInPolicy(_), Page::SignInPolicies)
             | (Page::Delegation(_), Page::Delegations)
+            | (Page::AccessRule(_), Page::AccessRules)
             | (Page::ScimTarget(_), Page::ScimTargets)
             | (Page::Request, Page::Decisions)
             | (Page::Review, Page::Reviews) => Some("true"),
@@ -132,6 +148,7 @@ impl Page {
             Page::Access => band.text("Your ").strong("access"),
             Page::EnrolDevice => band.text("Add ").strong("another device"),
             Page::Radius => band.text("Your ").strong("Wi-Fi password"),
+            Page::SignInPolicy(name) | Page::AccessRule(name) => band.strong(name.clone()),
             Page::Apps
             | Page::Decisions
             | Page::Request
@@ -140,7 +157,9 @@ impl Page {
             | Page::People
             | Page::Groups
             | Page::OAuth2
+            | Page::SignInPolicies
             | Page::Delegations
+            | Page::AccessRules
             | Page::ScimTargets
             | Page::Server => band.strong(self.title().to_string()),
         }
@@ -148,11 +167,13 @@ impl Page {
 }
 
 /// The lists of the administration, and the page of the server, in the order of the section menu.
-const ADMIN_PAGES: [(Page, &str); 6] = [
+const ADMIN_PAGES: [(Page, &str); 8] = [
     (Page::People, "/ui/admin/persons"),
     (Page::Groups, "/ui/admin/groups"),
     (Page::OAuth2, "/ui/admin/oauth2"),
+    (Page::SignInPolicies, "/ui/admin/sign_in_policies"),
     (Page::Delegations, "/ui/admin/delegations"),
+    (Page::AccessRules, "/ui/admin/access_rules"),
     (Page::ScimTargets, "/ui/admin/scim_targets"),
     (Page::Server, "/ui/admin/server"),
 ];
@@ -264,7 +285,9 @@ impl NavbarCtx {
             Page::People => self.admin.people,
             Page::Groups => self.admin.groups,
             Page::OAuth2 => self.admin.oauth2,
+            Page::SignInPolicies => self.admin.sign_in_policies,
             Page::Delegations => self.admin.delegations,
+            Page::AccessRules => self.admin.access_rules,
             Page::ScimTargets => self.admin.scim_targets,
             Page::Server => self.admin.server,
             _ => false,
@@ -314,6 +337,8 @@ mod tests {
         oauth2: false,
         delegations: false,
         scim_targets: false,
+        access_rules: false,
+        sign_in_policies: false,
         server: false,
     };
     const ALL: AdminPages = AdminPages {
@@ -322,6 +347,8 @@ mod tests {
         oauth2: true,
         delegations: true,
         scim_targets: true,
+        access_rules: true,
+        sign_in_policies: true,
         server: true,
     };
 
@@ -454,6 +481,26 @@ mod tests {
                 Some(("true", "/ui/admin/oauth2")),
             ),
             (
+                Page::SignInPolicies,
+                ("true", "/ui/admin/persons"),
+                Some(("page", "/ui/admin/sign_in_policies")),
+            ),
+            (
+                Page::SignInPolicy("office".to_string()),
+                ("true", "/ui/admin/persons"),
+                Some(("true", "/ui/admin/sign_in_policies")),
+            ),
+            (
+                Page::AccessRules,
+                ("true", "/ui/admin/persons"),
+                Some(("page", "/ui/admin/access_rules")),
+            ),
+            (
+                Page::AccessRule("helpdesk".to_string()),
+                ("true", "/ui/admin/persons"),
+                Some(("true", "/ui/admin/access_rules")),
+            ),
+            (
                 Page::Delegations,
                 ("true", "/ui/admin/persons"),
                 Some(("page", "/ui/admin/delegations")),
@@ -510,6 +557,14 @@ mod tests {
             scim_targets: true,
             ..NONE
         };
+        let access_rules = AdminPages {
+            access_rules: true,
+            ..NONE
+        };
+        let sign_in_policies = AdminPages {
+            sign_in_policies: true,
+            ..NONE
+        };
         let server = AdminPages {
             server: true,
             ..NONE
@@ -521,6 +576,8 @@ mod tests {
             (oauth2, "/ui/admin/oauth2"),
             (delegations, "/ui/admin/delegations"),
             (scim_targets, "/ui/admin/scim_targets"),
+            (access_rules, "/ui/admin/access_rules"),
+            (sign_in_policies, "/ui/admin/sign_in_policies"),
             (server, "/ui/admin/server"),
         ] {
             let html = page(Page::Apps, admin, 0);
@@ -532,7 +589,9 @@ mod tests {
                 ">People<",
                 ">Groups<",
                 ">OAuth2<",
+                ">Sign-in policies<",
                 ">Delegations<",
+                ">Access rules<",
                 ">SCIM targets<",
                 ">This server<",
             ]
@@ -553,6 +612,11 @@ mod tests {
             (Page::OAuth2, ">OAuth2<"),
             (Page::Delegations, ">Delegations<"),
             (Page::ScimTarget("wiki".to_string()), ">SCIM targets<"),
+            (Page::AccessRules, ">Access rules<"),
+            (
+                Page::SignInPolicy("office".to_string()),
+                ">Sign-in policies<",
+            ),
         ] {
             let html = page(at.clone(), NONE, 0);
             assert_eq!(lists(&html), [list], "{at:?}");
@@ -616,6 +680,8 @@ mod tests {
             Page::Person(EVIL.to_string()),
             Page::Group(EVIL.to_string()),
             Page::ScimTarget(EVIL.to_string()),
+            Page::AccessRule(EVIL.to_string()),
+            Page::SignInPolicy(EVIL.to_string()),
         ] {
             let html = page(at, ALL, 0);
             assert!(!html.contains(EVIL));

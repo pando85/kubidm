@@ -37,7 +37,7 @@ use crate::server::access::profiles::{AccessControlProfile, AccessControlReceive
 use crate::server::access::{Access, AccessControlsTransaction, AccessEffectivePermission};
 use crate::server::authorization::can_elevate;
 use crate::server::delegation::may_administer_delegations;
-use crate::server::directory::{allows, DirectoryKind};
+use crate::server::directory::{access_rules, allows, sign_in_policies, DirectoryKind};
 use std::collections::BTreeSet;
 
 /// How many managed entries to check at once. One that counts is enough, and is mostly among the
@@ -54,6 +54,10 @@ pub struct AdminPages {
     pub delegations: bool,
     /// Other systems that get people and groups, see [`crate::server::scim_provisioning`].
     pub scim_targets: bool,
+    /// Who may do what, and when, see [`crate::server::directory::access_rules`].
+    pub access_rules: bool,
+    /// What a sign-in to an app needs, see [`crate::server::directory::sign_in_policies`].
+    pub sign_in_policies: bool,
     /// The state of the server, see [`crate::server::operate`].
     pub server: bool,
 }
@@ -64,6 +68,8 @@ enum AdminKind {
     Groups,
     OAuth2,
     ScimTargets,
+    AccessRules,
+    SignInPolicies,
 }
 
 impl From<DirectoryKind> for AdminKind {
@@ -91,6 +97,8 @@ impl AdminKind {
             AdminKind::Groups => EntryClass::Group,
             AdminKind::OAuth2 => EntryClass::OAuth2ResourceServer,
             AdminKind::ScimTargets => EntryClass::ScimProvisioningTarget,
+            AdminKind::AccessRules => EntryClass::AccessControlProfile,
+            AdminKind::SignInPolicies => EntryClass::SignInPolicy,
         }
     }
 
@@ -101,6 +109,9 @@ impl AdminKind {
                 &[Attribute::Class, Attribute::Name, Attribute::DisplayName]
             }
             AdminKind::Groups | AdminKind::ScimTargets => &[Attribute::Class, Attribute::Name],
+            // These pages leave out what the reader can only see a part of.
+            AdminKind::AccessRules => &access_rules::SHOWN,
+            AdminKind::SignInPolicies => &sign_in_policies::SHOWN,
         }
     }
 
@@ -135,7 +146,18 @@ impl AdminKind {
                 EntryClass::OAuth2ResourceServerBasic,
                 EntryClass::OAuth2ResourceServerPublic,
             ],
-            AdminKind::ScimTargets => &[],
+            AdminKind::ScimTargets | AdminKind::SignInPolicies => &[],
+            AdminKind::AccessRules => &[
+                EntryClass::AccessControlCreate,
+                EntryClass::AccessControlDelete,
+                EntryClass::AccessControlModify,
+                EntryClass::AccessControlReceiverDelegated,
+                EntryClass::AccessControlReceiverEntryManager,
+                EntryClass::AccessControlReceiverGroup,
+                EntryClass::AccessControlSearch,
+                EntryClass::AccessControlTargetDelegatedScope,
+                EntryClass::AccessControlTargetScope,
+            ],
         }
     }
 
@@ -198,6 +220,8 @@ impl QueryServerReadTransaction<'_> {
             oauth2: offers(AdminKind::OAuth2)?,
             delegations: may_administer_delegations(ident),
             scim_targets: offers(AdminKind::ScimTargets)?,
+            access_rules: offers(AdminKind::AccessRules)?,
+            sign_in_policies: offers(AdminKind::SignInPolicies)?,
             server: self.may_operate_server(ident)?,
         })
     }
@@ -211,6 +235,16 @@ impl QueryServerReadTransaction<'_> {
     /// The same for the targets of SCIM provisioning.
     pub fn scim_targets_may_see_more_unlocked(&self, ident: &Identity) -> bool {
         self.may_see_more_unlocked(ident, AdminKind::ScimTargets)
+    }
+
+    /// The same for access rules.
+    pub fn access_rules_may_see_more_unlocked(&self, ident: &Identity) -> bool {
+        self.may_see_more_unlocked(ident, AdminKind::AccessRules)
+    }
+
+    /// The same for sign-in policies.
+    pub fn sign_in_policies_may_see_more_unlocked(&self, ident: &Identity) -> bool {
+        self.may_see_more_unlocked(ident, AdminKind::SignInPolicies)
     }
 
     fn may_see_more_unlocked(&self, ident: &Identity, kind: AdminKind) -> bool {
@@ -369,6 +403,8 @@ mod tests {
         oauth2: false,
         delegations: false,
         scim_targets: false,
+        access_rules: false,
+        sign_in_policies: false,
         server: false,
     };
     const PEOPLE: AdminPages = AdminPages {
@@ -390,6 +426,8 @@ mod tests {
         oauth2: true,
         delegations: false,
         scim_targets: false,
+        access_rules: false,
+        sign_in_policies: false,
         server: false,
     };
     /// Of a rule that says nothing about the kind of entry.
@@ -512,13 +550,20 @@ mod tests {
         txn.commit().expect("commit");
         assert_eq!(pages(server, READER).await, NOBODY);
         assert_eq!(pages(server, UUID_ANONYMOUS).await, NOBODY);
-        assert_eq!(pages(server, UUID_IDM_ADMIN).await, ALL);
+        assert_eq!(
+            pages(server, UUID_IDM_ADMIN).await,
+            AdminPages {
+                sign_in_policies: true,
+                ..ALL
+            }
+        );
         // Sets who manages a group.
         assert_eq!(
             pages(server, UUID_ADMIN).await,
             AdminPages {
                 delegations: true,
                 scim_targets: true,
+                access_rules: true,
                 server: true,
                 ..GROUPS
             }
@@ -535,10 +580,17 @@ mod tests {
                 UUID_IDM_ACCESS_CONTROL_ADMINS,
                 AdminPages {
                     delegations: true,
+                    access_rules: true,
                     ..GROUPS
                 },
             ),
-            (UUID_IDM_OAUTH2_ADMINS, OAUTH2),
+            (
+                UUID_IDM_OAUTH2_ADMINS,
+                AdminPages {
+                    sign_in_policies: true,
+                    ..OAUTH2
+                },
+            ),
             (UUID_IDM_SCIM_PROVISIONING_ADMINS, SCIM_TARGETS),
             // They only read others.
             (UUID_IDM_PEOPLE_PII_READ, NOBODY),
@@ -1019,6 +1071,8 @@ mod tests {
             AdminKind::Groups,
             AdminKind::OAuth2,
             AdminKind::ScimTargets,
+            AdminKind::AccessRules,
+            AdminKind::SignInPolicies,
         ] {
             // No built-in profile asks for it.
             assert!(!offers(server, kind).await, "{kind:?}");
@@ -1123,6 +1177,8 @@ mod tests {
             AdminKind::Groups,
             AdminKind::OAuth2,
             AdminKind::ScimTargets,
+            AdminKind::AccessRules,
+            AdminKind::SignInPolicies,
         ] {
             for entry in txn
                 .internal_search(filter!(f_eq(Attribute::Class, kind.class().into())))
@@ -1180,7 +1236,13 @@ mod tests {
                 Value::new_url_s("https://target.example.com/scim/v2").expect("url")
             )
         );
-        txn.internal_create(vec![client, target]).expect("create");
+        let policy = entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::SignInPolicy.to_value()),
+            (Attribute::Name, Value::new_iname("policy"))
+        );
+        txn.internal_create(vec![client, target, policy])
+            .expect("create");
         let roles: Vec<Uuid> = txn
             .internal_search(filter!(f_eq(Attribute::Class, EntryClass::Group.into())))
             .expect("groups")
@@ -1216,10 +1278,16 @@ mod tests {
                     (AdminKind::Groups, shown.groups),
                     (AdminKind::OAuth2, shown.oauth2),
                     (AdminKind::ScimTargets, shown.scim_targets),
+                    (AdminKind::AccessRules, shown.access_rules),
+                    (AdminKind::SignInPolicies, shown.sign_in_policies),
                 ] {
-                    let entries = txn
+                    let mut entries = txn
                         .internal_search(filter!(f_eq(Attribute::Class, kind.class().into())))
                         .expect("search");
+                    if kind == AdminKind::AccessRules {
+                        // There are many, and no built-in rule tells one from another.
+                        entries.truncate(5);
+                    }
                     let access = txn.get_accesscontrols();
                     let unlocked = ident.project_reauthenticated(access.get_curtime());
                     let of_use = access.create_class_permission_check(&ident, &kind.class())

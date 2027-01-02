@@ -7,7 +7,7 @@
 //! The bearer token is never part of it. [`DirectoryScimTarget::has_token`] only says whether there
 //! is one, to those who may set it.
 
-use super::{allows, DirectoryRef};
+use super::{allows, replaces, DirectoryRef};
 use crate::prelude::*;
 use crate::server::access::{AccessControlsTransaction, AccessEffectivePermission};
 use crate::server::scim_provisioning::{settings_id, ScimTargetHealth};
@@ -50,11 +50,6 @@ pub struct DirectoryScimTarget {
     /// The reader may ask for a full comparison with what the target has.
     pub may_reconcile: bool,
     pub reconcile_now: bool,
-}
-
-/// Replacing the value of `attr` takes both rights.
-fn replaces(may: &AccessEffectivePermission, attr: &Attribute) -> bool {
-    allows(&may.modify_pres, attr) && allows(&may.modify_rem, attr)
 }
 
 fn switches(may: &AccessEffectivePermission) -> bool {

@@ -15,20 +15,26 @@
 use crate::plugins::approval_gate::is_high_privilege_group;
 use crate::plugins::memberof::get_valid_time_bounded_members;
 use crate::prelude::*;
-use crate::server::access::{Access, AccessControlsTransaction};
+use crate::server::access::{Access, AccessControlsTransaction, AccessEffectivePermission};
 use crate::server::time_bounded::{active_grant_end, list_time_bounded_members, longest_grant};
+use crypto_glue::{s256::Sha256, traits::Digest};
 use kubidm_proto::v1::{JitAccessStatus, TimeBoundedMemberGrantState};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use time::OffsetDateTime;
 
+pub mod access_rules;
 pub mod delegations;
 pub mod oauth2;
 pub mod rules;
 pub mod scim_targets;
+pub mod sign_in_policies;
 
 /// How many entries are asked for in one filter.
 const LOOKUP_CHUNK: usize = 32;
+
+/// What can be in a group or manage an entry, and has a page.
+const MEMBER_KINDS: [DirectoryKind; 2] = [DirectoryKind::People, DirectoryKind::Groups];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DirectoryKind {
@@ -676,7 +682,7 @@ impl QueryServerReadTransaction<'_> {
         size: usize,
     ) -> Result<DirectoryPage<DirectoryRef>, OperationError> {
         let (cut, mut page) = DirectoryPage::cut(self.directory_names(members)?, page, size);
-        page.rows = self.directory_open(ident, cut)?;
+        page.rows = self.directory_open(ident, cut, &MEMBER_KINDS)?;
         Ok(page)
     }
 
@@ -686,7 +692,7 @@ impl QueryServerReadTransaction<'_> {
         uuids: &BTreeSet<Uuid>,
     ) -> Result<Vec<DirectoryRef>, OperationError> {
         let names = self.directory_names(uuids)?;
-        self.directory_open(ident, names)
+        self.directory_open(ident, names, &MEMBER_KINDS)
     }
 
     fn directory_names(
@@ -715,9 +721,10 @@ impl QueryServerReadTransaction<'_> {
         &mut self,
         ident: &Identity,
         names: Vec<(String, Uuid)>,
+        kinds: &[DirectoryKind],
     ) -> Result<Vec<DirectoryRef>, OperationError> {
         let mut open = BTreeMap::new();
-        for kind in [DirectoryKind::People, DirectoryKind::Groups] {
+        for &kind in kinds {
             for chunk in names.chunks(LOOKUP_CHUNK) {
                 let uuids = chunk
                     .iter()
@@ -758,6 +765,25 @@ pub(super) fn allows(access: &Access, attr: &Attribute) -> bool {
         Access::Deny => false,
         Access::Allow(attrs) => attrs.contains(attr),
     }
+}
+
+/// Replacing the value of `attr` takes both rights.
+fn replaces(may: &AccessEffectivePermission, attr: &Attribute) -> bool {
+    allows(&may.modify_pres, attr) && allows(&may.modify_rem, attr)
+}
+
+/// Another value after every change of `attrs`, so that nobody changes what they did not see. It is
+/// made of the time of the changes and not of the values, and says nothing about these. Replication
+/// keeps the times, so it is the same on every server.
+pub(super) fn changes_id(entry: &EntrySealedCommitted, attrs: &[Attribute]) -> String {
+    let mut hasher = Sha256::new();
+    for attr in attrs {
+        hasher.update(attr.as_str().as_bytes());
+        if let Some(cid) = entry.get_changestate().get_attr_cid(attr) {
+            hasher.update(cid.to_string().as_bytes());
+        }
+    }
+    hex::encode(hasher.finalize())
 }
 
 #[cfg(test)]

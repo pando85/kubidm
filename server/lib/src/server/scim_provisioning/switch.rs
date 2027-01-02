@@ -6,7 +6,7 @@
 
 use crate::prelude::*;
 use crate::repl::cid::Cid;
-use crypto_glue::{s256::Sha256, traits::Digest};
+use crate::server::directory::changes_id;
 
 /// They decide whether a target runs, and whether it is a trial.
 const SWITCHES: [Attribute; 2] = [Attribute::ScimTargetEnabled, Attribute::ScimTargetDryRun];
@@ -43,14 +43,7 @@ pub(super) fn has_result(entry: &EntrySealedCommitted) -> bool {
 /// Another value after every change of the settings. It is made of the time of the changes and not of
 /// the settings, as the address can have a password in it.
 pub(crate) fn settings_id(entry: &EntrySealedCommitted) -> String {
-    let mut hasher = Sha256::new();
-    for attr in &SETTINGS {
-        hasher.update(attr.as_str().as_bytes());
-        if let Some(cid) = changed_at(entry, attr) {
-            hasher.update(cid.to_string().as_bytes());
-        }
-    }
-    hex::encode(hasher.finalize())
+    changes_id(entry, &SETTINGS)
 }
 
 /// What somebody chose on the page of a target.
