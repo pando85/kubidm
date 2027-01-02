@@ -1,14 +1,14 @@
 //! Kubidm: the pages for people and groups: who sees and changes what, and what a refusal says.
 
-use kubidm_client::{http::header, ClientError, KubidmClient, StatusCode};
+use kubidm_client::{http::header, AccessRuleConditions, ClientError, KubidmClient, StatusCode};
 use kubidm_proto::v1::{
     ApprovalOperationType, ApprovalPattern, ApprovalPolicyCreateRequest,
     ApprovalRequestCreateRequest,
 };
 use kubidmd_core::config::ServerRole;
 use kubidmd_testkit::{
-    ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD, IDM_ADMIN_TEST_USER,
-    NOT_ADMIN_TEST_PASSWORD,
+    login_put_admin_idm_admins, ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD,
+    IDM_ADMIN_TEST_USER, NOT_ADMIN_TEST_PASSWORD,
 };
 use std::collections::BTreeMap;
 use time::{Duration, OffsetDateTime};
@@ -1058,4 +1058,88 @@ async fn test_web_directory_oauth2_client_new(rsclient: &KubidmClient) {
     let html = admin.page(&created.redirect).await;
     assert!(html.contains("is open to <b>nobody yet</b>") && !html.contains("Show secret"));
     assert!(html.contains("Can&#39;t receive the sign-in") && html.contains("Required"));
+}
+
+/// Access rules of the site that need an unlocked session to read people.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_directory_offers_to_unlock(rsclient: &KubidmClient) {
+    const OFFER: &str = "You may see more here after you confirm that it's you.";
+    const UNLOCK: &str = "href=\"/ui/unlock\" referrerpolicy=\"same-origin\"";
+    const PEOPLE: &str = "/ui/admin/persons";
+    const READER: &str = "dir_reader";
+
+    login_idm_admin(rsclient).await;
+    let plain = visitor(rsclient, PLAIN, &[]).await;
+    let reader = visitor(rsclient, READER, &["idm_people_pii_read"]).await;
+    visitor(rsclient, MANAGER, &[]).await;
+    let person = |uuid: &str| format!("/ui/admin/person/{uuid}/view");
+    let hidden = person(&person_uuid(rsclient, MANAGER).await);
+    let missing = person("11111111-1111-4111-8111-111111111111");
+
+    // No built-in rule is like this, so nobody gets an offer.
+    for visitor in [&plain, &reader] {
+        let html = visitor.page(PEOPLE).await;
+        assert!(!html.contains(OFFER) && !html.contains(UNLOCK));
+        assert!(!visitor.open(&missing).await.html.contains(UNLOCK));
+    }
+    assert!(reader.page(PEOPLE).await.contains(MANAGER));
+
+    login_put_admin_idm_admins(rsclient).await;
+    rsclient
+        .idm_group_add_members("idm_access_control_admins", &[ADMIN_TEST_USER])
+        .await
+        .expect("Failed to add to the group");
+    for rule in ["idm_acp_people_read", "idm_acp_people_pii_read"] {
+        let rule = rsclient
+            .idm_access_rule_get(rule)
+            .await
+            .expect("Failed to get the rule")
+            .expect("No such rule");
+        let conditions = AccessRuleConditions {
+            require_reauth: true,
+            ..rule.conditions.clone()
+        };
+        rsclient
+            .idm_access_rule_set_conditions(&rule, &conditions, now())
+            .await
+            .expect("Failed to set the condition");
+    }
+
+    // The list has nobody else, and offers to unlock. It does not say that there is somebody.
+    let html = reader.page(PEOPLE).await;
+    assert!(html.contains(OFFER) && html.contains(UNLOCK));
+    assert!(html.contains("You can see <b>1 person</b>"));
+    assert!(html.contains(READER) && !html.contains(MANAGER) && !html.contains(PLAIN));
+
+    // Searching for someone hidden is the same as for someone who does not exist.
+    let main = |html: &str| html.split_once("<main").map(|(_, main)| main.to_string());
+    let other = "dir_nobody_has_this";
+    let found = reader.page(&format!("{PEOPLE}?q={MANAGER}")).await;
+    let not_found = reader.page(&format!("{PEOPLE}?q={other}")).await;
+    assert!(found.contains("Nobody matches") && found.contains(OFFER));
+    assert_eq!(main(&found), main(&not_found.replace(other, MANAGER)));
+
+    // So is the page of someone.
+    let found = reader.open(&hidden).await;
+    let not_found = reader.open(&missing).await;
+    assert_eq!(found.status, StatusCode::NOT_FOUND);
+    assert_eq!(not_found.status, StatusCode::NOT_FOUND);
+    assert!(found.html.contains(OFFER) && !found.html.contains(MANAGER));
+    assert!(main(&found.html).is_some());
+    assert_eq!(main(&found.html), main(&not_found.html));
+
+    // No offer where the rule is not about it, or not for them.
+    assert!(!reader.page("/ui/admin/groups").await.contains(UNLOCK));
+    for path in [PEOPLE, missing.as_str()] {
+        assert!(!plain.open(path).await.html.contains(UNLOCK), "{path}");
+    }
+
+    // The offer does what it says.
+    reader.unlock().await;
+    let html = reader.page(PEOPLE).await;
+    assert!(html.contains(MANAGER) && html.contains(PLAIN));
+    assert!(!html.contains(OFFER) && !html.contains(UNLOCK));
+    assert_eq!(reader.open(&hidden).await.status, StatusCode::OK);
+    let html = reader.open(&missing).await.html;
+    assert!(!html.contains(UNLOCK));
 }
