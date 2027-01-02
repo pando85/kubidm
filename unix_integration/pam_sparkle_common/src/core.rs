@@ -3,7 +3,10 @@ use sparkle_unix_common::{
     client_sync::DaemonClientBlocking,
     constants::{SYSTEM_PASSWD_PATH, SYSTEM_SHADOW_PATH},
     unix_config::PamNssConfig,
-    unix_passwd::{read_etc_passwd_file, read_etc_shadow_file, EtcShadow, EtcUser},
+    unix_passwd::{
+        read_etc_passwd_file, read_etc_shadow_file, AccountAging, AccountValidity, EtcShadow,
+        EtcUser,
+    },
     unix_proto::{
         ClientRequest, ClientResponse, DeviceAuthorizationResponse, PamAuthRequest,
         PamAuthResponse, PamServiceInfo,
@@ -421,13 +424,9 @@ pub fn sm_authenticate_fallback<P: PamHandler>(
         }
     };
 
-    let expiration_date = shadow.epoch_expire_seconds;
-
-    if let Some(expire) = expiration_date {
-        if current_time >= expire {
-            debug!("PamResultCode::PAM_ACCT_EXPIRED");
-            return PamResultCode::PAM_ACCT_EXPIRED;
-        }
+    if AccountAging::from(&shadow).is_expired(current_time) {
+        debug!("PamResultCode::PAM_ACCT_EXPIRED");
+        return PamResultCode::PAM_ACCT_EXPIRED;
     };
 
     // All checks passed! We can now proceed to authenticate the account.
@@ -556,19 +555,22 @@ pub fn acct_mgmt<P: PamHandler>(
                 }
             };
 
-            let expiration_date = shadow.epoch_expire_seconds;
-
-            if let Some(expire) = expiration_date {
-                if current_time >= expire {
+            match AccountAging::from(&shadow).validity(current_time) {
+                AccountValidity::Expired => {
                     debug!("PamResultCode::PAM_ACCT_EXPIRED");
-                    return PamResultCode::PAM_ACCT_EXPIRED;
+                    PamResultCode::PAM_ACCT_EXPIRED
                 }
-            };
-
-            // All checks passed!
-
-            debug!("PAM_SUCCESS");
-            PamResultCode::PAM_SUCCESS
+                AccountValidity::PasswordInactive => {
+                    debug!("PamResultCode::PAM_AUTHTOK_EXPIRED");
+                    PamResultCode::PAM_AUTHTOK_EXPIRED
+                }
+                // As the daemon answers. We can't change a password, so asking for a new one would
+                // lock the account out if no other module can.
+                AccountValidity::PasswordChangeRequired | AccountValidity::Valid => {
+                    debug!("PAM_SUCCESS");
+                    PamResultCode::PAM_SUCCESS
+                }
+            }
         }
     }
 }
