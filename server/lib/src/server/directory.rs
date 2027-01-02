@@ -105,6 +105,9 @@ pub struct DirectoryPage<T> {
     /// A search left out display names or descriptions: these have no index for a part of them,
     /// and there are more than the session may look at.
     pub partial: bool,
+    /// An access rule only lets the reader see some entries after they confirm that it is them. It
+    /// does not say that there are any. Never set for the members of a group.
+    pub may_see_more_unlocked: bool,
 }
 
 impl<T> DirectoryPage<T> {
@@ -125,6 +128,7 @@ impl<T> DirectoryPage<T> {
                 before,
                 total,
                 partial: false,
+                may_see_more_unlocked: false,
             },
         )
     }
@@ -315,6 +319,7 @@ impl QueryServerReadTransaction<'_> {
 
         let (cut, mut page) = DirectoryPage::cut(entries, page, size);
         page.partial = partial;
+        page.may_see_more_unlocked = self.directory_may_see_more_unlocked(ident, kind);
         let attrs: &[Attribute] = match kind {
             DirectoryKind::People => &[Attribute::Name, Attribute::DisplayName, Attribute::Mail],
             DirectoryKind::Groups => &[Attribute::Name, Attribute::Description],
