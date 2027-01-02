@@ -29,7 +29,12 @@ use crate::{
     },
     prelude::*,
     redact::Loggable,
-    repl::{cid::Cid, proto::ReplRuvRange, ruv::ReplicationUpdateVectorTransaction},
+    repl::{
+        cid::Cid,
+        long_stop::{LongStop, LongStopRecord},
+        proto::ReplRuvRange,
+        ruv::ReplicationUpdateVectorTransaction,
+    },
     schema::{
         Schema, SchemaAttribute, SchemaClass, SchemaReadTransaction, SchemaTransaction,
         SchemaWriteTransaction,
@@ -227,6 +232,8 @@ pub struct QueryServer {
     // dispatcher takes it (see `take_audit_receiver`).
     audit: AuditSender,
     audit_rx: Arc<std::sync::Mutex<Option<AuditReceiver>>>,
+    // Kubidm: set if this server was off for longer than the changelog age, see `repl::long_stop`.
+    long_stop: LongStopRecord,
 }
 
 pub struct QueryServerReadTransaction<'a> {
@@ -312,6 +319,11 @@ pub struct QueryServerWriteTransaction<'a> {
     // Kubidm: the newest change of each server that the supplier of these changes has. None if it
     // didn't say, and in every other transaction.
     pub(crate) replication_supplier_known: Option<BTreeMap<Uuid, Duration>>,
+    // Kubidm: this transaction replaces the content with that of another server.
+    pub(crate) replication_refresh: bool,
+    pub(crate) long_stop: &'a LongStopRecord,
+    // Kubidm: see `set_no_own_changes`.
+    pub(crate) no_own_changes: bool,
     // Kubidm: set while a domain level change runs on a running server.
     live_migration: LiveMigration,
     // Kubidm: while start up runs migrations that every replica runs on its own, the attributes
@@ -2187,13 +2199,15 @@ impl QueryServer {
         domain_name: String,
         curtime: Duration,
     ) -> Result<Self, OperationError> {
-        let (s_uuid, d_uuid, ts_max) = {
+        let (s_uuid, d_uuid, ts_max, long_stop) = {
             let mut wr = be.write()?;
             let s_uuid = wr.get_db_s_uuid()?;
             let d_uuid = wr.get_db_d_uuid()?;
             let ts_max = wr.get_db_ts_max(curtime)?;
+            // Kubidm: before anything is written, as the migrations and the first purge change it.
+            let long_stop = LongStopRecord::new(LongStop::new(wr.get_ruv(), ts_max, curtime));
             wr.commit()?;
-            (s_uuid, d_uuid, ts_max)
+            (s_uuid, d_uuid, ts_max, long_stop)
         };
 
         let pool_size = be.get_pool_size();
@@ -2268,7 +2282,14 @@ impl QueryServer {
             health: ReplicationStateTracker::new(),
             audit,
             audit_rx: Arc::new(std::sync::Mutex::new(Some(audit_rx))),
+            long_stop,
         })
+    }
+
+    /// Kubidm: set if this server was off for longer than the changelog age when it started, and
+    /// was not refreshed since.
+    pub fn long_stop(&self) -> Option<LongStop> {
+        self.long_stop.get()
     }
 
     /// Kubidm: the audit event stream of this server.
@@ -2548,6 +2569,9 @@ impl QueryServer {
             changed_uuid: HashSet::new(),
             replication_apply: false,
             replication_supplier_known: None,
+            replication_refresh: false,
+            long_stop: &self.long_stop,
+            no_own_changes: false,
             live_migration: LiveMigration::No,
             upgrade_keeps: &[],
             migration_leaves: &[],
@@ -3761,6 +3785,8 @@ impl<'a> QueryServerWriteTransaction<'a> {
     pub fn commit(mut self) -> Result<(), OperationError> {
         self.reload()?;
         DynGroup::log_blocked(&mut self);
+        // Kubidm: after the last change, and before the transaction is taken apart.
+        let has_own_changes = self.has_own_changes();
 
         // Now destructure the transaction ready to reset it.
         let QueryServerWriteTransaction {
@@ -3784,6 +3810,9 @@ impl<'a> QueryServerWriteTransaction<'a> {
             changed_uuid: _,
             replication_apply: _,
             replication_supplier_known: _,
+            replication_refresh,
+            long_stop,
+            no_own_changes: _,
             live_migration: _,
             upgrade_keeps: _,
             migration_leaves: _,
@@ -3837,6 +3866,13 @@ impl<'a> QueryServerWriteTransaction<'a> {
                 match committed {
                     Ok(()) => {
                         health.mark_database_healthy(DatabaseCheck::Commit);
+                        // Kubidm: this server is no longer outdated.
+                        if replication_refresh {
+                            long_stop.clear();
+                        } else if has_own_changes {
+                            // It can't be refreshed any more without losing something.
+                            long_stop.own_change();
+                        }
                         // Kubidm: the changes happened, report them.
                         for event in audit_pending {
                             audit.emit(event);

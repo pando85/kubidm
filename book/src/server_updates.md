@@ -135,6 +135,10 @@ docker run --rm -i -t -v kubidmd:/data \
     ghcr.io/pando85/kubidmd:latest /sbin/kubidmd configtest
 ```
 
+Skip `configtest` on a replicated server that was off for more than 7 days. It writes to the database, and the server
+then [no longer refreshes itself](runbooks/replication.md#the-server-does-not-repair-itself). If you did run it, refresh
+the server by hand.
+
 You can then follow through with the upgrade by running the create / run command with your existing volume.
 
 ```bash
@@ -188,6 +192,10 @@ fails to start, don't just start it again: follow [Roll back](runbooks/upgrade_k
    kubidmd configtest -c /etc/kubidmd/server.toml
    systemctl start kubidmd
    ```
+
+   Skip `configtest` on a replicated server that was off for more than 7 days. It writes to the database, and the server
+   then [no longer refreshes itself](runbooks/replication.md#the-server-does-not-repair-itself). If you did run it,
+   refresh the server by hand.
 
 3. Check that it serves (`/readyz` answers 200).
 4. Take a new backup right after the upgrade ([step 6 of the upgrade runbook](runbooks/upgrade_kubidm.md#fix)):

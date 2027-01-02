@@ -47,6 +47,10 @@ kubidmd domain upgrade-check -c /etc/kubidmd/server.toml   # every item must be 
    kubidmd configtest -c /etc/kubidmd/server.toml
    ```
 
+   Skip `configtest` on a replicated server that was off for more than 7 days. It writes to the database, and the server
+   then [no longer refreshes itself](replication.md#the-server-does-not-repair-itself). If you did run it, refresh the
+   server by hand.
+
 4. **Start** it (`systemctl start kubidmd`). The startup migrations, including raising the domain level, run in one
    transaction: if they fail nothing is changed and the old version still starts on the database. Allow a long startup
    for a reindex (startup probe or systemd timeout). Run `kubidmd domain remigrate` only when the server log asks for it

@@ -1433,6 +1433,13 @@ pub async fn create_server_core(
         }
     };
 
+    // Kubidm: only here, as the offline commands open the database too.
+    if !config_test {
+        if let Some(long_stop) = idms.long_stop() {
+            long_stop.log_start();
+        }
+    }
+
     // Any pre-start tasks here.
     if let Some(itc) = &config.integration_test_config {
         let Ok(mut idms_prox_write) = idms.proxy_write(duration_from_epoch_now()).await else {

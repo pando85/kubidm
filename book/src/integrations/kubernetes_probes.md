@@ -197,7 +197,10 @@ run of failures ends when no new failure happens for the stale window, and a lat
   cleared, the node counts as synced, and any run of apply failures ends.
 - **Supplier reports that this node is behind its changelog:** the node is `refresh_required` until that supplier
   answers an incremental normally again or a refresh succeeds. If that supplier is configured with `automatic_refresh`,
-  the refresh from it starts immediately.
+  the refresh from it starts immediately. If this node was off for more than 7 days, it first
+  [checks the supplier](../runbooks/replication.md#the-server-does-not-repair-itself). If that fails, or if somebody has
+  already logged in on this node since its start, nothing is changed and the supplier counts as one that refuses:
+  `degraded`, still ready.
 - **Supplier answers from another domain:** a refresh would replace all of this node's content with the peer's, so it is
   only done automatically when this node has nothing to lose. See
   [The Domain Mismatch Guard](#the-domain-mismatch-guard).
@@ -209,7 +212,9 @@ run of failures ends when no new failure happens for the stale window, and a lat
   peer keeps its last successful sync time and goes stale once the stale window passes, making the node `degraded`.
 - **Supplier refuses to send its changes**, because this node or the supplier missed changes for too long: this is not a
   successful sync, so the supplier goes stale and the node `degraded`, but it is ready, also if it was `catching_up`. It
-  can't tell which of the two is out of date, and it is never refreshed automatically because of this. See
+  can't tell which of the two is out of date, so it is not refreshed automatically because of this. The only exception
+  is a node that was off for more than 7 days, has a supplier with `automatic_refresh`, and
+  [passes the checks](../runbooks/replication.md#the-server-does-not-repair-itself). See
   [A node was away for more than 7 days](../runbooks/replication.md#a-node-was-away-for-more-than-7-days). If **every**
   supplier refuses, the node also stays ready, although it may sign people in who were deleted elsewhere. There is no
   setting for 503, so the probe never takes it out: alert on it, see

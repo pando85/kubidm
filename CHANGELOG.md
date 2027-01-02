@@ -69,6 +69,19 @@ already has is still accepted.
   `/scim/v1/Person`, for one person and in lists, the raw search, and LDAP searches for all attributes. For each session
   this is when it was issued and expires or that it was ended, who issued it, the ID of the credential, its scope, and
   over SCIM also the authentication type. They hold no secret
+- Hosts with `kubidm-unixd`: expired local accounts are refused in the account phase of PAM, as `pam_unix` does. This
+  matters for a sign-in without a password, such as with an SSH key, for `cron` and for `su` as root:
+  - It counts for accounts past their expiry date, and for accounts whose password has expired and was not changed
+    within its inactivity period. Root is no exception
+  - **This includes accounts with a locked password that only use SSH keys.** If one of their dates has passed, they
+    could sign in until now, and can't after the upgrade
+  - **Before you upgrade**, run `chage -l <account>` for each local account that you need. If "Account expires" is in
+    the past, remove the date with `chage -E -1 <account>`. If "Password inactive" is in the past,
+    `chage -M -1 <account>` switches the password age off. To keep it, use `chage -I -1 <account>`, which removes only
+    the inactivity period: then the person is asked for a new password, which doesn't work for a locked one
+  - The dates come from `kubidm-unixd-tasks`. If it does not run, a change of the dates has no effect until it runs
+    again, and if it has not sent any since `kubidm-unixd` started, every local account passes. `kubidm-unixd` logs a
+    warning in both cases
 
 ### Added
 
@@ -120,9 +133,28 @@ already has is still accepted.
   metric `kubidm_replication_peers_refusing`, `peers.refusing` in `/readyz`, another `message` there, and an error in
   the log at once and then every 10 minutes. **Add an alert**, see
   [Every supplier refuses](https://pando85.github.io/kubidm/master/runbooks/replication.html#every-supplier-refuses)
+- Replication: a server that was off for more than 7 days now refreshes itself, if a supplier has `automatic_refresh`.
+  Before, this only worked until its first purge, right after the start. Then every supplier refused it, and the repair
+  was by hand
+  - The supplier must have every change that the server knew when it stopped, and must have been running all the time.
+    This is now also checked before the first purge. If anything is in doubt, nothing is changed, and the log says why.
+    See
+    [The server does not repair itself](https://pando85.github.io/kubidm/master/runbooks/replication.html#the-server-does-not-repair-itself)
+  - **Keep such a server out of the load balancer until it is repaired.** After the first change on it, and a login is
+    one, it doesn't refresh itself any more, because the change would be lost. The same goes for `kubidmd configtest`
+    before the start. Then refresh it by hand
+  - It asks each supplier 4 times at most. A supplier that runs Kanidm, or a release candidate before 1.13.0-rc.4, is
+    always refused, as it doesn't send all that the check needs
+  - A server that is started on a backup or a copy of the data volume of more than 7 days ago can refresh itself too, as
+    before. To keep the restored content, use
+    [`allow-pull`](https://pando85.github.io/kubidm/master/backup_and_restore.html#restoring-old-content-in-a-replicated-deployment)
+  - A server without `automatic_refresh`, or one that was running but cut off, works as before
 
 ### Fixed
 
+- Hosts with `kubidm-unixd`: the PAM module wrote its error messages to the standard output of the program that loaded
+  it. While `kubidm-unixd` was stopped, a script that read the output of `sudo` got error lines in it, also for local
+  accounts. The messages now go to the standard error output
 - An OAuth2 client with the same group in two custom claims: after the group was removed from one of them, a search for
   the clients of that group missed this one. If the group was then deleted, the client still referred to it. A pull from
   another server repaired the index, so this mostly affects single servers. The upgrade repairs the index. Kanidm has
@@ -130,6 +162,10 @@ already has is still accepted.
 - Debian and Ubuntu packages: to go back to the packages of upstream Kanidm on Debian 12 or Ubuntu 24.04, apt needs all
   four package names. The [package page](https://pando85.github.io/kubidm/master/packaging/ppa_packages.html) now gives
   the command
+- Replication: if two servers each emptied the same deleted entry from their recycle bin before they pulled from each
+  other, or one of them restored it in that time, the purge of one of them failed later with `ReplInvalidRUVState`. Then
+  it deleted no old entries at all, for as long as the two changes were apart. Now it deletes them at once. Nothing was
+  lost, and there is nothing to repair
 
 ## [v1.13.0-rc.6] - 2026-12-31
 

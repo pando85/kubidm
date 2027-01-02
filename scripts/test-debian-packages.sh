@@ -229,6 +229,46 @@ h_reconnect() {
     h_running kanidm-unixd kanidm-unixd-tasks
 }
 
+# sudo opens a PAM session, and scripts read what it writes: also without the daemons.
+h_sudo_output_without_daemon() {
+    local out
+    if dpkg --compare-versions "$(dpkg-query -W -f '${Version}' libpam-kubidm)" lt 1.13.0~rc.7; then
+        echo "this version writes its errors to stdout: not covered"
+        return 0
+    fi
+    trap 'systemctl start kubidm-unixd kubidm-unixd-tasks' EXIT
+    systemctl stop kubidm-unixd-tasks kubidm-unixd
+    out="$(sudo -n echo the-output </dev/null)"
+    h_expect "stdout of sudo with the daemons stopped" the-output "${out}"
+}
+
+# A local account that has expired can't sign in with an SSH key.
+h_expired_local_account() {
+    local user=c1_local out
+    useradd --create-home --shell /bin/bash "${user}"
+    install -d -m 700 -o "${user}" -g "${user}" "/home/${user}/.ssh"
+    ssh-keygen -y -f /c1/id >"/home/${user}/.ssh/authorized_keys"
+    # The password is locked, which must not matter.
+    out="$(h_retry h_ssh_key "${user}" 'id -un')"
+    h_expect "SSH with key, local account" "${user}" "${out}"
+
+    # The tasks daemon sends a change to the other one after some seconds.
+    usermod --expiredate 1970-01-02 "${user}"
+    if dpkg --compare-versions "$(dpkg-query -W -f '${Version}' kubidm-unixd)" lt 1.13.0~rc.7; then
+        echo "this version does not refuse expired local accounts in the account phase: not covered"
+    else
+        h_retry h_ssh_key_refused "${user}"
+        echo "ok an expired local account is refused"
+    fi
+    usermod --expiredate '' "${user}"
+    out="$(h_retry h_ssh_key "${user}" 'id -un')"
+    h_expect "SSH with key, local account that no longer expires" "${user}" "${out}"
+}
+
+h_ssh_key_refused() {
+    ! h_ssh_key "$1" true
+}
+
 s_images() {
     s_pull_images &
     local pull=$!
@@ -269,10 +309,12 @@ check "Kubidm's packages: sign-in right after the move, from the cache of Kanidm
 step "start the server" start_idm
 check "Kubidm's packages: the daemon reaches the server again" host h_reconnect
 check "Kubidm's packages: sign-in and command line tool" host h_checks kubidm online kubidm kanidm
+check "Kubidm's packages: local account with an expiry date" host h_expired_local_account
 # The daemon has not noticed this yet when the first sign-in comes.
 step "stop the server" stop_idm
 check "Kubidm's packages: sign-in when the server is lost while the daemon runs" host h_checks kubidm offline
 step "start the server" start_idm
+check "Kubidm's packages: sudo writes only what the command does" host h_sudo_output_without_daemon
 
 phase "3. Back to the packages of upstream Kanidm"
 check "back to Kanidm's packages" host h_back_to_kanidm

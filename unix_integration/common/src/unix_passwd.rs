@@ -1,6 +1,7 @@
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_with::{formats::CommaSeparator, serde_as, DefaultOnNull, StringWithSeparator};
 use std::{fmt, fs::File, io::Read, path::Path, str::FromStr};
+use time::OffsetDateTime;
 
 #[derive(Serialize, Deserialize, Debug, Default, Clone)]
 pub struct EtcDb {
@@ -119,6 +120,7 @@ impl CryptPw {
 }
 
 mod timestamp_days {
+    use super::add_days;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use time::OffsetDateTime;
 
@@ -135,16 +137,13 @@ mod timestamp_days {
             .serialize(serializer)
     }
 
-    /// Deserialize an `Option<OffsetDateTime>` from the days since epoch
+    /// Deserialize an `Option<OffsetDateTime>` from the days since epoch. A day after the last date
+    /// that we can have becomes that date.
     pub fn deserialize<'a, D: Deserializer<'a>>(
         deserializer: D,
     ) -> Result<Option<OffsetDateTime>, D::Error> {
-        Option::deserialize(deserializer)?
-            .map(|value| {
-                let difference = time::Duration::days(value);
-                Ok(OffsetDateTime::UNIX_EPOCH + difference)
-            })
-            .transpose()
+        let days = Option::<i64>::deserialize(deserializer)?;
+        Ok(days.map(|days| add_days(OffsetDateTime::UNIX_EPOCH, days)))
     }
 }
 
@@ -171,6 +170,147 @@ pub struct EtcShadow {
     #[serde(with = "timestamp_days")]
     pub epoch_expire_seconds: Option<time::OffsetDateTime>,
     pub flag_reserved: Option<u32>,
+}
+
+/// Add days from a shadow entry. They can be any number, so this must not overflow.
+fn add_days(date: OffsetDateTime, days: i64) -> OffsetDateTime {
+    // More than the years that a date can have.
+    const MAX_DAYS: i64 = 10_000 * 366;
+    date.saturating_add(time::Duration::days(days.clamp(-MAX_DAYS, MAX_DAYS)))
+}
+
+/// When the password of a local account has to be changed.
+#[derive(Debug, PartialEq, Clone)]
+pub struct AgingPolicy {
+    pub last_change: OffsetDateTime,
+    pub min_password_change: OffsetDateTime,
+    pub max_password_change: Option<OffsetDateTime>,
+    pub warning_period_start: Option<OffsetDateTime>,
+    pub inactivity_period_deadline: Option<OffsetDateTime>,
+}
+
+impl AgingPolicy {
+    fn new(
+        last_change: OffsetDateTime,
+        days_min_password_age: i64,
+        days_max_password_age: Option<i64>,
+        days_warning_period: i64,
+        days_inactivity_period: Option<i64>,
+    ) -> Self {
+        let min_password_change = add_days(last_change, days_min_password_age);
+
+        // A negative number means that there is no limit, as an empty field.
+        let max_password_change = days_max_password_age
+            .filter(|max| *max >= 0)
+            .map(|max| add_days(last_change, max));
+
+        let (warning_period_start, inactivity_period_deadline) = if let Some(expiry) =
+            max_password_change
+        {
+            // Both of these values are relative to the max age, so without a max age
+            // they are meaningless.
+
+            // If the warning isn't 0
+            let warning = (days_warning_period > 0).then(|| add_days(expiry, -days_warning_period));
+
+            let inactive = days_inactivity_period
+                .filter(|inactive| *inactive >= 0)
+                .map(|inactive| add_days(expiry, inactive));
+
+            (warning, inactive)
+        } else {
+            (None, None)
+        };
+
+        AgingPolicy {
+            last_change,
+            min_password_change,
+            max_password_change,
+            warning_period_start,
+            inactivity_period_deadline,
+        }
+    }
+}
+
+/// Whether a local account may be used, apart from its password being right.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum AccountValidity {
+    Valid,
+    /// The password must be changed, and still can be.
+    PasswordChangeRequired,
+    /// The password was not changed in time, and the inactivity period is over.
+    PasswordInactive,
+    /// The expiry date of the account was reached.
+    Expired,
+}
+
+/// The dates of a shadow entry that limit the use of an account. They also count when the password
+/// is locked or unknown to us, because there are other ways to sign in, such as SSH keys.
+#[derive(Debug, PartialEq, Clone)]
+pub struct AccountAging {
+    pub expiration_date: Option<OffsetDateTime>,
+    /// None if password aging is disabled.
+    pub aging_policy: Option<AgingPolicy>,
+}
+
+impl From<&EtcShadow> for AccountAging {
+    fn from(shadow: &EtcShadow) -> Self {
+        AccountAging {
+            // A negative number means that there is no date, as an empty field.
+            expiration_date: shadow
+                .epoch_expire_seconds
+                .filter(|expire| *expire >= OffsetDateTime::UNIX_EPOCH),
+            aging_policy: shadow.epoch_change_seconds.map(|last_change| {
+                AgingPolicy::new(
+                    last_change,
+                    shadow.days_min_password_age,
+                    shadow.days_max_password_age,
+                    shadow.days_warning_period,
+                    shadow.days_inactivity_period,
+                )
+            }),
+        }
+    }
+}
+
+impl AccountAging {
+    pub fn is_expired(&self, current_time: OffsetDateTime) -> bool {
+        self.expiration_date
+            .is_some_and(|expire| current_time >= expire)
+    }
+
+    /// The same answers, in the same order, as `check_shadow_expiry` of pam_unix.
+    pub fn validity(&self, current_time: OffsetDateTime) -> AccountValidity {
+        if self.is_expired(current_time) {
+            return AccountValidity::Expired;
+        }
+
+        let Some(policy) = &self.aging_policy else {
+            return AccountValidity::Valid;
+        };
+
+        if policy.last_change == OffsetDateTime::UNIX_EPOCH {
+            // The administrator wants a new password. This is not a date, so no period has passed.
+            AccountValidity::PasswordChangeRequired
+        } else if policy.last_change < OffsetDateTime::UNIX_EPOCH
+            || current_time < policy.last_change
+        {
+            // Not a date, or the clock is wrong.
+            AccountValidity::Valid
+        } else if policy
+            .inactivity_period_deadline
+            .is_some_and(|deadline| current_time >= deadline)
+        {
+            AccountValidity::PasswordInactive
+        } else if policy
+            .max_password_change
+            .is_some_and(|max| current_time >= max)
+        {
+            AccountValidity::PasswordChangeRequired
+        } else {
+            AccountValidity::Valid
+        }
+    }
 }
 
 #[cfg(any(all(target_family = "unix", not(target_os = "freebsd")), test))]
@@ -216,6 +356,8 @@ pub struct EtcMasterPasswd {
     pub shell: String,
 }
 
+// These are seconds, but the tasks daemon sends days to the resolver. So an account on FreeBSD expires
+// there at the start of that day in UTC, and not at the exact time.
 impl From<EtcMasterPasswd> for EtcShadow {
     fn from(etc_master_passwd: EtcMasterPasswd) -> Self {
         let EtcMasterPasswd {
@@ -493,6 +635,100 @@ admin_yescrypt:$y$j9T$LdJMENpBABJJ3hIHjB1Bi.$GFxnbKnR8WaEdBMGMctf6JGMs56hU5dYcy6
                 flag_reserved: None
             }
         );
+    }
+
+    /// What a shadow line, without its name and password, means on a day.
+    fn validity(dates: &str, day: i64) -> AccountValidity {
+        // The password is locked, which must make no difference.
+        let shadow = parse_linux_etc_shadow(format!("user:!:{dates}\n").as_bytes())
+            .expect("Failed to parse shadow data");
+        assert_eq!(shadow.len(), 1, "{dates}");
+        AccountAging::from(&shadow[0])
+            .validity(OffsetDateTime::UNIX_EPOCH + time::Duration::days(day))
+    }
+
+    #[test]
+    fn test_account_validity() {
+        use AccountValidity::*;
+
+        for (dates, day, expected) in [
+            // No limits.
+            ("::::::", 20000, Valid),
+            ("19000::::::", 20000, Valid),
+            ("19000:0:99999:7:::", 20000, Valid),
+            // The expiry date of the account, which is the first day that is refused.
+            ("19000:0:99999:7::20000:", 19999, Valid),
+            ("19000:0:99999:7::20000:", 20000, Expired),
+            ("19000:0:99999:7::20000:", 20001, Expired),
+            (":::::20000:", 20000, Expired),
+            (":::::1:", 20000, Expired),
+            (":::::0:", 20000, Expired),
+            // It wins over the password.
+            ("0:0:99999:7::20000:", 20000, Expired),
+            ("19000:0:10:7:5:20000:", 20000, Expired),
+            // The password is too old, with and without an inactivity period.
+            ("19000:0:10:7:5::", 19009, Valid),
+            ("19000:0:10:7:5::", 19010, PasswordChangeRequired),
+            ("19000:0:10:7:5::", 19014, PasswordChangeRequired),
+            ("19000:0:10:7:5::", 19015, PasswordInactive),
+            ("19000:0:10:7:0::", 19010, PasswordInactive),
+            ("19000:0:10:7:::", 20000, PasswordChangeRequired),
+            // An inactivity period alone means nothing.
+            ("19000:0::7:5::", 20000, Valid),
+            // A new password is wanted. The inactivity period must not count from 1970.
+            ("0:0:99999:7:::", 20000, PasswordChangeRequired),
+            ("0:0:10:7:5::", 20000, PasswordChangeRequired),
+            // The password was changed in the future: the clock is wrong.
+            ("20001:0:0:7:0::", 20000, Valid),
+            // It can't be changed again yet, which only matters for a change.
+            ("20000:5:10:7:5::", 20000, Valid),
+            // Some tools write -1 for an empty field.
+            ("19000:0:99999:7::-1:", 20000, Valid),
+            ("19000:0:-1:7:5::", 20000, Valid),
+            ("19000:0:10:7:-1::", 20000, PasswordChangeRequired),
+            ("-1:0:10:7:5::", 20000, Valid),
+            // Dates that are too late for us. No number may stop a daemon or a sign-in.
+            ("19000:0:99999:7::2932896:", 20000, Valid),
+            ("19000:0:99999:7::2932897:", 20000, Valid),
+            ("19000:0:99999:7::9999999:", 20000, Valid),
+            ("19000:0:99999:7::9223372036854775807:", 20000, Valid),
+            ("19000:0:99999:7::-9223372036854775808:", 20000, Valid),
+            ("9999999:0:10:7:5::", 20000, Valid),
+            ("9223372036854775807:0:10:7:5::", 20000, Valid),
+            ("-9223372036854775808:0:10:7:5::", 20000, Valid),
+            ("9999999:0:10:7:5:20000:", 20000, Expired),
+            (
+                "19000:9223372036854775807:9223372036854775807:9223372036854775807:9223372036854775807::",
+                20000,
+                Valid,
+            ),
+            (
+                "19000:-9223372036854775808:10:-9223372036854775808:9223372036854775807::",
+                20000,
+                PasswordChangeRequired,
+            ),
+        ] {
+            assert_eq!(validity(dates, day), expected, "{dates} on day {day}");
+        }
+    }
+
+    /// The tasks daemon sends what it has read to the resolver, which has to read it again.
+    #[test]
+    fn test_late_dates_can_be_sent() {
+        let shadow =
+            parse_linux_etc_shadow(b"late:!:9999999:0:99999:7::9999999:\nbob:!:19000::::::\n")
+                .expect("Failed to parse shadow data");
+        assert_eq!(shadow.len(), 2);
+
+        let sent = serde_json::to_string(&shadow).expect("Failed to serialize");
+        let received: Vec<EtcShadow> = serde_json::from_str(&sent).expect("Failed to deserialize");
+        assert_eq!(received.len(), 2);
+        assert_eq!(
+            AccountAging::from(&received[0])
+                .validity(OffsetDateTime::UNIX_EPOCH + time::Duration::days(20000)),
+            AccountValidity::Valid
+        );
+        assert_eq!(received[1], shadow[1]);
     }
 
     const EXAMPLE_GROUP: &str = r#"root:x:0:

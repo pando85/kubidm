@@ -407,3 +407,62 @@ fn restore_and_replay_into(
         unindexed: Some((be, schema)),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kubidmd_lib::be::BackendTransaction;
+    use std::fs::File;
+
+    /// Whether a server that starts on this database now thinks that it was off for too long.
+    fn has_long_stop(config: &Configuration) -> bool {
+        let (schema, be) = open_schema_and_backend(config).expect("database");
+        QueryServer::new(be, schema, config.domain.clone(), duration_from_epoch_now())
+            .expect("query server")
+            .long_stop()
+            .is_some()
+    }
+
+    /// Somebody restores an old backup because they want that content. A server with
+    /// `automatic_refresh` must not take it for a server that was off for too long, and replace
+    /// it with the content of another server. The reindex at the end of each restore prevents that,
+    /// as it commits with the current time.
+    #[tokio::test]
+    async fn a_restored_server_was_not_off_for_too_long() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = |name: &str| {
+            let mut config = Configuration::new_for_test();
+            config.db_path = Some(dir.path().join(name));
+            config
+        };
+        let backup = dir.path().join("backup.json");
+
+        let long_ago = duration_from_epoch_now() - Duration::from_secs(30 * 86400);
+        {
+            let config = config("source.db");
+            let (schema, be) = open_schema_and_backend(&config).expect("database");
+            let qs = QueryServer::new(be, schema, config.domain.clone(), long_ago)
+                .expect("query server");
+            qs.initialise_helper(long_ago, DOMAIN_TGT_LEVEL)
+                .await
+                .expect("migrations");
+            let mut file = File::create(&backup).expect("backup file");
+            let mut txn = qs.read().await.expect("read");
+            txn.get_be_txn()
+                .backup(&mut file, BackupCompression::NoCompression)
+                .expect("backup");
+        }
+
+        let restored = config("restored.db");
+        restore_database(&restored, &backup).await.expect("restore");
+        assert!(!has_long_stop(&restored));
+
+        // Without the reindex it would.
+        let config = config("not_reindexed.db");
+        let committed = restore_and_replay_commit(&config, &backup, Vec::new(), false)
+            .await
+            .expect("restore");
+        drop(committed);
+        assert!(has_long_stop(&config));
+    }
+}

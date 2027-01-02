@@ -1,7 +1,8 @@
 use super::interface::{
     unix_common::{
         unix_passwd::{
-            read_etc_group_file, read_etc_passwd_file, CryptPw, EtcGroup, EtcShadow, EtcUser,
+            read_etc_group_file, read_etc_passwd_file, AccountAging, AccountValidity, CryptPw,
+            EtcGroup, EtcShadow, EtcUser,
         },
         unix_proto::{NssGroup, NssUser, PamAuthRequest},
     },
@@ -38,6 +39,8 @@ pub struct SystemProviderInternal {
     shadow_enabled: bool,
     /// The accounts are newer than the passwords, which only the tasks daemon can read.
     shadow_outdated: bool,
+    /// What the file with the passwords was like when the tasks daemon last sent it.
+    shadow_stamp: Option<FileStamp>,
     shadow: HashMap<String, Arc<Shadow>>,
 }
 
@@ -96,64 +99,10 @@ pub enum SystemAuthResult {
     Next(AuthRequest),
 }
 
-#[allow(dead_code)]
-struct AgingPolicy {
-    last_change: time::OffsetDateTime,
-    min_password_change: time::OffsetDateTime,
-    max_password_change: Option<time::OffsetDateTime>,
-    warning_period_start: Option<time::OffsetDateTime>,
-    inactivity_period_deadline: Option<time::OffsetDateTime>,
-}
-
-impl AgingPolicy {
-    fn new(
-        last_change: time::OffsetDateTime,
-        days_min_password_age: i64,
-        days_max_password_age: Option<i64>,
-        days_warning_period: i64,
-        days_inactivity_period: Option<i64>,
-    ) -> Self {
-        let min_password_change = last_change + time::Duration::days(days_min_password_age);
-
-        let max_password_change =
-            days_max_password_age.map(|max| last_change + time::Duration::days(max));
-
-        let (warning_period_start, inactivity_period_deadline) =
-            if let Some(expiry) = max_password_change.as_ref() {
-                // Both of these values are relative to the max age, so without a max age
-                // they are meaningless.
-
-                // If the warning isn't 0
-                let warning = if days_warning_period != 0 {
-                    // This is a subtract
-                    Some(*expiry - time::Duration::days(days_warning_period))
-                } else {
-                    None
-                };
-
-                let inactive =
-                    days_inactivity_period.map(|inactive| *expiry + time::Duration::days(inactive));
-
-                (warning, inactive)
-            } else {
-                (None, None)
-            };
-
-        AgingPolicy {
-            last_change,
-            min_password_change,
-            max_password_change,
-            warning_period_start,
-            inactivity_period_deadline,
-        }
-    }
-}
-
 pub struct Shadow {
+    /// Invalid if the password is locked, or of a kind that we can't check.
     crypt_pw: CryptPw,
-    #[allow(dead_code)]
-    aging_policy: Option<AgingPolicy>,
-    expiration_date: Option<time::OffsetDateTime>,
+    aging: AccountAging,
 }
 
 impl Shadow {
@@ -181,45 +130,22 @@ impl SystemProviderInternal {
         self.shadow_outdated = false;
         self.shadow_enabled = !shadow.is_empty();
 
-        let s_iter = shadow.into_iter().filter_map(|shadow_entry| {
-            let EtcShadow {
-                name,
-                password,
-                epoch_change_seconds,
-                days_min_password_age,
-                days_max_password_age,
-                days_warning_period,
-                days_inactivity_period,
-                epoch_expire_seconds,
-                flag_reserved: _,
-            } = shadow_entry;
+        let s_iter = shadow.into_iter().map(|shadow_entry| {
+            let aging = AccountAging::from(&shadow_entry);
+            let EtcShadow { name, password, .. } = shadow_entry;
 
-            if password.is_valid() {
-                let aging_policy = epoch_change_seconds.map(|change_seconds| {
-                    AgingPolicy::new(
-                        change_seconds,
-                        days_min_password_age,
-                        days_max_password_age,
-                        days_warning_period,
-                        days_inactivity_period,
-                    )
-                });
-
-                let expiration_date = epoch_expire_seconds;
-
-                Some((
-                    name,
-                    Arc::new(Shadow {
-                        crypt_pw: password,
-                        aging_policy,
-                        expiration_date,
-                    }),
-                ))
-            } else {
-                // Invalid password, skip the account
+            if !password.is_valid() {
+                // It can't sign in with a password, but it can expire.
                 debug!(?name, "account password is invalid.");
-                None
             }
+
+            (
+                name,
+                Arc::new(Shadow {
+                    crypt_pw: password,
+                    aging,
+                }),
+            )
         });
 
         self.shadow.extend(s_iter);
@@ -381,6 +307,8 @@ impl FileStamp {
 struct LocalFiles {
     passwd: PathBuf,
     group: PathBuf,
+    /// We can't read this one, only see that it has changed.
+    shadow: PathBuf,
 }
 
 impl LocalFiles {
@@ -424,6 +352,7 @@ impl SystemProvider {
                 names: Default::default(),
                 shadow_enabled: Default::default(),
                 shadow_outdated: Default::default(),
+                shadow_stamp: None,
                 shadow: Default::default(),
             }),
             files: None,
@@ -432,10 +361,11 @@ impl SystemProvider {
 
     /// Read the local accounts and groups from these files, now and whenever they have changed. Only
     /// the passwords have to come from the tasks daemon, which may not be running.
-    pub fn with_files(self, passwd: &Path, group: &Path) -> Self {
+    pub fn with_files(self, passwd: &Path, group: &Path, shadow: &Path) -> Self {
         let files = LocalFiles {
             passwd: passwd.to_path_buf(),
             group: group.to_path_buf(),
+            shadow: shadow.to_path_buf(),
         };
         let mut inner = self.inner.into_inner();
         inner.refresh(&files);
@@ -469,6 +399,7 @@ impl SystemProvider {
         let (users, groups) = match &self.files {
             Some(files) => {
                 inner.files_stamp = Some(files.stamp());
+                inner.shadow_stamp = FileStamp::new(&files.shadow);
                 let (own_users, own_groups) = files.read();
                 (
                     if own_users.is_empty() {
@@ -508,8 +439,12 @@ impl SystemProvider {
             return SystemProviderAuthInit::ShadowMissing;
         }
 
-        // Does the user have a related shadow entry?
-        let Some(shadow) = inner.shadow.get(user.name.as_str()) else {
+        // Does the user have a related shadow entry, with a password?
+        let Some(shadow) = inner
+            .shadow
+            .get(user.name.as_str())
+            .filter(|shadow| shadow.crypt_pw.is_valid())
+        else {
             if inner.shadow_outdated {
                 // This may be a new account.
                 return SystemProviderAuthInit::ShadowMissing;
@@ -518,10 +453,8 @@ impl SystemProvider {
         };
 
         // If they do, is there a unix style auth policy attached?
-        if let Some(expire) = shadow.expiration_date.as_ref() {
-            if current_time >= *expire {
-                return SystemProviderAuthInit::Expired;
-            }
+        if shadow.aging.is_expired(current_time) {
+            return SystemProviderAuthInit::Expired;
         }
 
         // Good to go, lets try to auth them.
@@ -537,12 +470,56 @@ impl SystemProvider {
         }
     }
 
-    pub async fn authorise(&self, account_id: &Id) -> Option<bool> {
+    /// The tasks daemon has not sent the last change of the passwords and dates. It needs some seconds
+    /// for it, so if this stays true then it is not running.
+    fn shadow_has_changed(&self, inner: &SystemProviderInternal) -> bool {
+        self.files
+            .as_ref()
+            .is_some_and(|files| inner.shadow_stamp != FileStamp::new(&files.shadow))
+    }
+
+    /// Whether a local account may be used now, or None if it is not a local account.
+    ///
+    /// Our module can be the only one in the PAM stack, or its success can end the stack although
+    /// pam_unix has refused the account. So this has to refuse what pam_unix refuses, and it can't
+    /// leave the decision about a valid account to others: root could be locked out.
+    pub async fn authorise(&self, account_id: &Id, current_time: OffsetDateTime) -> Option<bool> {
         let inner = self.current().await;
-        if inner.users.contains_key(account_id) {
-            Some(true)
-        } else {
-            None
+        let user = inner.users.get(account_id)?;
+        let name = user.name.as_str();
+
+        let Some(shadow) = inner.shadow.get(name) else {
+            // Don't lock anybody out because kubidm-unixd-tasks is not running or still starting, or
+            // because we could not read the line of this account.
+            if !inner.shadow_enabled || inner.shadow_outdated {
+                warn!(%name, "Allowing a local account without checking if it has expired, because kubidm-unixd-tasks has not sent its shadow entry.");
+            } else if user.password == "x" {
+                warn!(%name, "Allowing a local account without checking if it has expired, because it has no readable shadow entry.");
+            }
+            return Some(true);
+        };
+
+        if self.shadow_has_changed(&inner) {
+            // The old dates still count: most changes are of other accounts.
+            warn!(%name, "Checking a local account with old dates, because kubidm-unixd-tasks has not sent the last change of the shadow file yet. If this stays, check that it is running.");
+        }
+
+        match shadow.aging.validity(current_time) {
+            AccountValidity::Valid => Some(true),
+            AccountValidity::PasswordChangeRequired => {
+                // We can't ask for a new password. Modules such as pam_unix can, if they are in the
+                // stack. If not, refusing the account would lock it out.
+                info!(%name, "The password of this local account must be changed.");
+                Some(true)
+            }
+            AccountValidity::PasswordInactive => {
+                warn!(%name, "Refusing a local account, its password has expired and was not changed in time.");
+                Some(false)
+            }
+            AccountValidity::Expired => {
+                warn!(%name, "Refusing a local account that has expired.");
+                Some(false)
+            }
         }
     }
 
@@ -661,11 +638,13 @@ mod tests {
         let group = dir.path().join("group");
         fs::write(&passwd, PASSWD).expect("write");
         fs::write(&group, GROUP).expect("write");
+        let shadow_file = dir.path().join("shadow");
 
         // No tasks daemon.
-        let provider = SystemProvider::new()
-            .expect("provider")
-            .with_files(&passwd, &group);
+        let provider =
+            SystemProvider::new()
+                .expect("provider")
+                .with_files(&passwd, &group, &shadow_file);
         assert_eq!(names(&provider, 0).await, Some(vec!["root".to_string()]));
         assert_eq!(names(&provider, 1500).await, Some(vec![]));
 
@@ -679,7 +658,9 @@ mod tests {
         fs::rename(&new, &passwd).expect("rename");
         assert_eq!(names(&provider, 1500).await, Some(vec!["bob".to_string()]));
         assert_eq!(
-            provider.authorise(&Id::Name("bob".to_string())).await,
+            provider
+                .authorise(&Id::Name("bob".to_string()), OffsetDateTime::UNIX_EPOCH)
+                .await,
             Some(true)
         );
 
@@ -719,9 +700,11 @@ mod tests {
         let group = dir.path().join("group");
         fs::write(&passwd, PASSWD).expect("write");
         fs::write(&group, GROUP).expect("write");
-        let provider = SystemProvider::new()
-            .expect("provider")
-            .with_files(&passwd, &group);
+        let shadow_file = dir.path().join("shadow");
+        let provider =
+            SystemProvider::new()
+                .expect("provider")
+                .with_files(&passwd, &group, &shadow_file);
 
         let shadow = |name: &str| EtcShadow {
             name: name.to_string(),
@@ -755,5 +738,140 @@ mod tests {
             provider.auth_init(&bob, now).await,
             SystemProviderAuthInit::CredentialsUnavailable
         ));
+    }
+
+    async fn shadow_has_changed(provider: &SystemProvider) -> bool {
+        let inner = provider.current().await;
+        provider.shadow_has_changed(&inner)
+    }
+
+    /// Old dates are noticed, but still used.
+    #[tokio::test]
+    async fn test_shadow_file_changes_alone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let passwd = dir.path().join("passwd");
+        let group = dir.path().join("group");
+        let shadow_file = dir.path().join("shadow");
+        fs::write(&passwd, PASSWD).expect("write");
+        fs::write(&group, GROUP).expect("write");
+        fs::write(&shadow_file, "root:!:20000::::::\n").expect("write");
+        let provider =
+            SystemProvider::new()
+                .expect("provider")
+                .with_files(&passwd, &group, &shadow_file);
+
+        let root = Id::Name("root".to_string());
+        let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(20000);
+        let shadow = |expire: Option<OffsetDateTime>| EtcShadow {
+            name: "root".to_string(),
+            epoch_expire_seconds: expire,
+            ..Default::default()
+        };
+
+        provider
+            .reload(vec![user("root", 0)], vec![shadow(None)], vec![])
+            .await;
+        assert!(!shadow_has_changed(&provider).await);
+        assert_eq!(provider.authorise(&root, now).await, Some(true));
+
+        // Tools replace the file.
+        let new = dir.path().join("shadow+");
+        fs::write(&new, "root:!:20000:::::1:\n").expect("write");
+        fs::rename(&new, &shadow_file).expect("rename");
+        assert!(shadow_has_changed(&provider).await);
+        assert_eq!(provider.authorise(&root, now).await, Some(true));
+
+        // The tasks daemon sends the change.
+        provider
+            .reload(vec![user("root", 0)], vec![shadow(Some(now))], vec![])
+            .await;
+        assert!(!shadow_has_changed(&provider).await);
+        assert_eq!(provider.authorise(&root, now).await, Some(false));
+    }
+
+    #[tokio::test]
+    async fn test_authorise_local_accounts() {
+        const DAY: time::Duration = time::Duration::DAY;
+        let now = OffsetDateTime::UNIX_EPOCH + DAY * 20000;
+        let id = |name: &str| Id::Name(name.to_string());
+
+        let locked = |name: &str| EtcShadow {
+            name: name.to_string(),
+            password: CryptPw::Invalid,
+            epoch_change_seconds: Some(now - DAY * 100),
+            ..Default::default()
+        };
+        let names = [
+            "root", "key", "expired", "inactive", "change", "aged", "noshadow",
+        ];
+        let users: Vec<_> = (0..)
+            .zip(names)
+            .map(|(uid, name)| user(name, uid))
+            .collect();
+        let shadow = vec![
+            locked("root"),
+            locked("key"),
+            EtcShadow {
+                epoch_expire_seconds: Some(now),
+                ..locked("expired")
+            },
+            EtcShadow {
+                days_max_password_age: Some(90),
+                days_inactivity_period: Some(10),
+                ..locked("inactive")
+            },
+            EtcShadow {
+                epoch_change_seconds: Some(OffsetDateTime::UNIX_EPOCH),
+                ..locked("change")
+            },
+            EtcShadow {
+                days_max_password_age: Some(90),
+                ..locked("aged")
+            },
+        ];
+
+        // Nothing is known about the dates until the tasks daemon has sent them.
+        let provider = SystemProvider::new().expect("provider");
+        provider.reload(users.clone(), vec![], vec![]).await;
+        for name in names {
+            assert_eq!(
+                provider.authorise(&id(name), now).await,
+                Some(true),
+                "{name}"
+            );
+        }
+
+        provider.reload(users, shadow, vec![]).await;
+        for (name, expected) in [
+            // A locked password says nothing about other ways to sign in.
+            ("root", Some(true)),
+            ("key", Some(true)),
+            ("expired", Some(false)),
+            ("inactive", Some(false)),
+            ("change", Some(true)),
+            ("aged", Some(true)),
+            ("noshadow", Some(true)),
+            // Not a local account.
+            ("remote", None),
+        ] {
+            assert_eq!(provider.authorise(&id(name), now).await, expected, "{name}");
+        }
+
+        // The day before.
+        for name in ["expired", "inactive"] {
+            assert_eq!(
+                provider.authorise(&id(name), now - DAY).await,
+                Some(true),
+                "{name}"
+            );
+        }
+
+        // These passwords are still locked.
+        for name in names {
+            assert!(matches!(
+                provider.auth_init(&id(name), now).await,
+                SystemProviderAuthInit::CredentialsUnavailable
+            ));
+        }
     }
 }
