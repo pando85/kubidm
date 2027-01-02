@@ -125,7 +125,7 @@ fn a_mistake_is_next_to_its_field() {
                 ..valid.clone()
             },
             Field::Windows,
-            "8-18",
+            "Invalid time '8'",
         ),
     ] {
         let problem = form.entered(None).expect_err(words);
