@@ -5,7 +5,8 @@
 token = "<service account token>"
 
 # A cron expression for how frequently the mail sender should check the mail queue for
-# new messages.
+# new messages. Write days of the week as names, such as Sun or Mon-Fri. Numbers differ from
+# crontab: 1 is Sunday.
 #
 # Default: every 5 seconds
 #

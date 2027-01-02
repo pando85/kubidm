@@ -63,13 +63,22 @@ pub enum ServerConfigVersion {
 pub struct OnlineBackup {
     /// The destination folder for your backups, defaults to the db_path dir if not set
     pub path: Option<PathBuf>,
-    /// The schedule to run online backups (see <https://crontab.guru/>), defaults to @daily
+    /// The schedule to run online backups, in UTC, defaults to @daily
+    ///
+    /// The five fields are those of crontab, `<min> <hour> <day of month> <month> <day of week>`,
+    /// with two differences:
+    ///
+    /// - Write days of the week as names, such as `Sun` or `Mon-Fri`. Numbers count from `1`, which
+    ///   is Sunday, to `7`, which is Saturday, and `0` is refused. In crontab, and on
+    ///   <https://crontab.guru/>, `1` is Monday.
+    /// - With a day of the month and a day of the week, both must match. In crontab one is enough.
     ///
     /// Examples:
     ///
     /// - every day at 22:00 UTC (default): `"00 22 * * *"`
     /// - every 6th hours (four times a day) at 3 minutes past the hour, :
     ///   `"03 */6 * * *"`
+    /// - every Sunday at 03:30 UTC: `"30 3 * * Sun"`
     ///
     /// We also support non standard cron syntax, with the following format:
     ///
