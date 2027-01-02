@@ -545,23 +545,15 @@ pub fn acct_mgmt<P: PamHandler>(
 
     match req_opt.connect_to_daemon() {
         Source::Daemon(daemon_client) => {
-            let req = ClientRequest::PamAccountAllowed {
-                account_id: account_id.clone(),
-                info,
-            };
-            let response = daemon_client.call_and_wait(req, None);
-
             // For a local account, the dates as they are now count. The daemon can have old ones, it
             // can be stopped or busy, and our module can be the only one in the stack.
             if let Some(shadow) = find_local_account(&account_id, req_opt.local_files()) {
-                debug!(
-                    ?response,
-                    "Checking the dates of a local account without the daemon"
-                );
+                debug!("Checking the dates of a local account without the daemon");
                 return check_local_dates(current_time, &shadow);
             }
 
-            match response {
+            let req = ClientRequest::PamAccountAllowed { account_id, info };
+            match daemon_client.call_and_wait(req, None) {
                 Ok(r) => match r {
                     ClientResponse::PamStatus(Some(true)) => {
                         debug!("PamResultCode::PAM_SUCCESS");

@@ -32,9 +32,8 @@ cp /etc/pam.d/common-password-pc /etc/pam.d/common-password
 > securely.
 >
 > Programs that don't run as root, such as some screen lockers, can't read `/etc/shadow`. With these files, they refuse
-> the passwords of local accounts for some seconds after a change of that file, and for longer if `kubidm-unixd-tasks` or
-> `kubidm-unixd` is stopped. See
-> [Passwords of Local Accounts](troubleshooting.md#passwords-of-local-accounts).
+> the passwords of local accounts for some seconds after a change of that file, and for longer if `kubidm-unixd-tasks`
+> or `kubidm-unixd` is stopped. See [Passwords of Local Accounts](troubleshooting.md#passwords-of-local-accounts).
 
 The content should look like:
 

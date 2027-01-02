@@ -202,11 +202,6 @@ impl DaemonClientBlockingInner {
                 Ok(count) => {
                     trace!("read {count} bytes");
                     data.extend_from_slice(&buffer[..count]);
-                    if count == buffer.len() {
-                        // Whole buffer, read again
-                        continue;
-                    }
-                    // Not a whole buffer, probably complete.
                     false
                 }
 
@@ -279,6 +274,31 @@ mod tests {
         );
         daemon.join().expect("daemon");
         response
+    }
+
+    /// An answer that fills the read buffer is complete, although the connection stays open.
+    #[test]
+    fn test_answer_fills_the_buffer() {
+        let empty = serde_json::to_vec(&ClientResponse::SshKeys(vec![String::new()]))
+            .expect("serialise")
+            .len();
+        let key = "k".repeat(16 * 1024 - 4 - empty);
+        let answer =
+            serde_json::to_vec(&ClientResponse::SshKeys(vec![key.clone()])).expect("serialise");
+        let len = u32::try_from(answer.len()).expect("answer length");
+
+        let (socket, mut daemon) = UnixStream::pair().expect("socket pair");
+        daemon
+            .write_all(&[len.to_be_bytes().as_slice(), &answer].concat())
+            .expect("answer");
+
+        let start = Instant::now();
+        let response = DaemonClientBlocking::from(socket)
+            .call_and_wait(ClientRequest::Status, Some(120))
+            .expect("response");
+        assert!(start.elapsed() < Duration::from_secs(60));
+        assert!(matches!(response, ClientResponse::SshKeys(keys) if keys == [key.as_str()]));
+        drop(daemon);
     }
 
     #[test]

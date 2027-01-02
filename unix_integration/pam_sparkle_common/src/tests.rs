@@ -773,24 +773,32 @@ fn pam_connected_daemon_gone() {
     );
 }
 
-/// The daemon can have old dates, so the file decides about a local account in both directions.
+/// The file decides about a local account. The daemon can have old dates or hang, so it is not asked.
 #[test]
 fn pam_connected_acct_mgmt_local_dates() {
     let after = |days| OffsetDateTime::UNIX_EPOCH + time::Duration::days(days);
-    // With None at the end, the daemon is gone.
-    for answer in [Some(Some(true)), Some(Some(false)), Some(None), None] {
-        for (account, test_time, expected) in [
-            ("root", after(16), PamResultCode::PAM_SUCCESS),
-            ("tobias", after(1), PamResultCode::PAM_SUCCESS),
-            ("tobias", after(16), PamResultCode::PAM_ACCT_EXPIRED),
-        ] {
-            let answers = answer.map(ClientResponse::PamStatus).into_iter().collect();
-            assert_eq!(
-                acct_mgmt(daemon_fixture(answers), account, test_time),
-                expected,
-                "{account}, the daemon says {answer:?}"
-            );
+    for (account, test_time, expected) in [
+        ("root", after(16), PamResultCode::PAM_SUCCESS),
+        ("tobias", after(1), PamResultCode::PAM_SUCCESS),
+        ("tobias", after(16), PamResultCode::PAM_ACCT_EXPIRED),
+    ] {
+        let mut req_opt = daemon_fixture(vec![]);
+        let (client, mut daemon) = UnixStream::pair().expect("socket pair");
+        if let RequestOptions::Test { socket, .. } = &mut req_opt {
+            *socket = Some(client);
         }
+        assert_eq!(
+            acct_mgmt(req_opt, account, test_time),
+            expected,
+            "{account}"
+        );
+
+        daemon.set_nonblocking(true).expect("nonblocking");
+        assert_eq!(
+            daemon.read(&mut [0]).map_err(|err| err.kind()),
+            Err(std::io::ErrorKind::WouldBlock),
+            "the daemon was asked about {account}"
+        );
     }
 }
 
