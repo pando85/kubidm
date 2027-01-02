@@ -151,7 +151,7 @@ async fn test_web_sign_in_policy_refuses_a_sign_in(rsclient: &KubidmClient) {
     assert_refused(rsclient).await;
 
     // The page from before is out of date.
-    for name in ["enforce", "report", "remove"] {
+    for name in ["enforce", "report", "delete"] {
         let late = boss.post(&action(name), &[("seen", &seen)]).await;
         assert_eq!(late.status, StatusCode::CONFLICT, "{name}");
         assert!(late.html.contains("Someone changed this policy"));
@@ -200,7 +200,7 @@ async fn test_web_sign_in_policy_refuses_a_sign_in(rsclient: &KubidmClient) {
     // As if the time since the confirmation had run out while the page was open.
     let seen = seen_in(&boss.page(view).await);
     let expired = login(&admin, "wsp_boss", NOT_ADMIN_TEST_PASSWORD).await;
-    for name in ["report", "remove"] {
+    for name in ["report", "delete"] {
         let refused = expired.post(&action(name), &[("seen", &seen)]).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN, "{name}");
         assert!(refused.html.contains("First confirm that it"));
@@ -229,7 +229,7 @@ async fn test_web_sign_in_policy_refuses_a_sign_in(rsclient: &KubidmClient) {
     let page = boss.page(&reported.redirect).await;
     assert!(page.contains("Saved. The policy only reports."));
     let removed = boss
-        .post(&action("remove"), &[("seen", &seen_in(&page))])
+        .post(&action("delete"), &[("seen", &seen_in(&page))])
         .await;
     assert_eq!(removed.status, StatusCode::OK, "{}", removed.html);
     let list = boss.page(&removed.redirect).await;

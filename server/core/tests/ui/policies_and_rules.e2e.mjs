@@ -57,15 +57,18 @@ test("Access rules", async ({ page, request }) => {
     await unlock(page, PASSWORD, secret, { path: rule, link: "Unlock" });
     await page.goto(rule);
     await page.locator("#confirm-recent").check();
+    await page.locator("#max_age").fill("10");
+    await page.locator("#until").fill("2033-05-31T18:00");
+    await picture(page, "access-rule-form");
+
     await page.locator("#max_age").fill("0");
     await button(page, "Show what it does").click();
     await expect(page.getByText("Nobody can ever meet 0.")).toBeVisible();
     await expect(page.locator("#max_age")).toBeFocused();
     await ready(page.locator("#max_age"));
+    await picture(page, "access-rule-form-refused");
     await page.locator("#max_age").fill("10");
-    await page.locator("#until").fill("2033-05-31T18:00");
-    await picture(page, "access-rule-form");
-
+    await expect(page.locator("#until")).toHaveValue("2033-05-31T18:00");
     await check(page);
     await expect(page.locator("#check-effect")).toContainText("gives less access than now");
     await expect(page.locator("#check-warnings")).toContainText("another identity provider never meet this");
@@ -203,7 +206,7 @@ test("Sign-in policies", async ({ page, request }) => {
 
     await test.step("Delete it", async () => {
         await page.goto(policy);
-        const dialog = page.locator("#removeModal");
+        const dialog = page.locator("#deleteModal");
         await button(page, "Delete policy").click();
         await expect(button(dialog, "Cancel")).toBeFocused();
         await picture(page, "sign-in-policy-delete", { wholePage: false });

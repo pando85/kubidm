@@ -71,7 +71,7 @@
 			<section class="k-card k-pad">
 				<h2>(( action.title ))</h2>
 				<p class="k-small k-muted mt-1">(( action.help ))</p>
-				<button type="button" class="btn (% if action.is_main %)btn-primary(% else %)btn-secondary(% endif %) btn-sm" data-bs-toggle="modal" data-bs-target="#(( action.id ))Modal">(( action.button ))</button>
+				<button type="button" class="btn (% if action.is_main %)btn-primary(% else %)btn-secondary(% if action.id == "delete" %) text-danger(% endif %)(% endif %) btn-sm" data-bs-toggle="modal" data-bs-target="#(( action.id ))Modal">(( action.button ))</button>
 			</section>
 			(% endfor %)
 		</aside>

@@ -303,7 +303,8 @@ pub(crate) async fn list(
 
 /// A button that asks first. The card and the question are in `admin/sign_in_policy.html`.
 struct Action {
-    /// Also the last part of the address that does it.
+    /// Also the last part of the address that does it. Not "remove": `admin.js` takes `removeModal`
+    /// for the question on the page of a group.
     id: &'static str,
     title: &'static str,
     help: &'static str,
@@ -476,7 +477,7 @@ impl PolicyPage {
         }
         if self.can_delete() {
             actions.push(Action {
-                id: "remove",
+                id: "delete",
                 title: "Delete this policy",
                 help: "An administrator can restore it from the recycle bin.",
                 button: "Delete policy",
@@ -658,13 +659,13 @@ pub(crate) async fn report(
     act(visit, uuid, &form.seen, change, "report-refusal").await
 }
 
-pub(crate) async fn remove(
+pub(crate) async fn delete(
     visit: Visit,
     Path(uuid): Path<Uuid>,
     Form(form): Form<ActionForm>,
 ) -> Response {
     let change = SignInPolicyChange::Delete;
-    act(visit, uuid, &form.seen, change, "remove-refusal").await
+    act(visit, uuid, &form.seen, change, "delete-refusal").await
 }
 
 #[cfg(test)]

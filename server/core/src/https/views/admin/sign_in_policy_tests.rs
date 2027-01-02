@@ -84,6 +84,8 @@ fn a_policy_that_reports_says_where_to_look_first() {
     assert!(page.contains(
         r#"hx-post="/ui/api/admin/sign_in_policy/00000000-0000-0000-0000-000000000051/enforce""#
     ));
+    // `admin.js` takes `removeModal` for the question on the page of a group.
+    assert!(page.contains(r#"id="deleteModal""#) && !page.contains("removeModal"));
     // Each of the two forms has what the reader saw.
     assert_eq!(page.matches(r#"name="seen" value="5ee4""#).count(), 2);
 

@@ -112,8 +112,8 @@ pub fn admin_api_router() -> Router<ServerState> {
             post(sign_in_policy::report),
         )
         .route(
-            "/sign_in_policy/{policy_uuid}/remove",
-            post(sign_in_policy::remove),
+            "/sign_in_policy/{policy_uuid}/delete",
+            post(sign_in_policy::delete),
         )
         .route("/scim_target/{target_uuid}/trial", post(scim_target::trial))
         .route(
