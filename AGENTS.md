@@ -222,7 +222,8 @@ pull requests that change the same files wait for each other.
   once
 - Release tags build and publish in `docker_build_*.yml`, and so does the `kubidm` image on a push to master. Change a
   build there and in `kanidm-image-swap.yml` together: `scripts/test-container-builds.py` fails otherwise
-- Don't use "Re-run all jobs" on an old master run of "Kanidm image swap": it publishes the old commit as `devel`
+- A master run that is started again publishes `devel` only if its commit is still the newest on master. Otherwise the
+  push job shows a warning and publishes nothing. To publish `devel` again, re-run the newest master run
 - Registry: `ghcr.io/pando85` (see [Container Registry](#container-registry))
 - Build profile: `container_generic`
 - Use `CONTAINER_IMAGE_ARCH` for cross-compilation
